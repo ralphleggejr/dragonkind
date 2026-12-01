@@ -7,11 +7,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from .core import load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, resume_story_failures, StoryPositionError, matching_choices
+from .core import load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, resume_story_failures, StoryPositionError
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
 from .checklist import (CHOICES, ENTRY, accept_choice, award_completion, fingerprint,
-    next_route, route_key, select_stage, stages, start_attempt)
+    next_route, route_key, select_stage, stages, start_attempt, story_matches)
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
 from .checkpoint_images import (ScreenshotEvidenceError, image_root,
@@ -846,7 +846,7 @@ def follow_checklist(page, route, state, account):
             index = None
             expected_stage = None
         checkpoint = (expected_stage == 'post_tree'
-                      or any(matching_choices(all_labels, options) for options in CHOICES['post_tree'])
+                      or any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
                       or shadow(all_labels))
         if checkpoint:
             if expected_stage == 'post_tree':

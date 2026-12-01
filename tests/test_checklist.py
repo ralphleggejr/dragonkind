@@ -49,6 +49,36 @@ class Checklist(unittest.TestCase):
     def cool(self, account=None, context='after_recorded_ending'):
         confirm_account_cooldown(None, self.route, self.state, account or self.account, context)
 
+    def test_recognizes_wording_variants_without_changing_the_route(self):
+        for stage, plan, label in (
+            ('company', ('one', 'east', 'smaller'), 'Enter the valley with a single squad mate'),
+            ('departure', ('two-leave', 'east', 'smaller'), 'Leave your squad-mates and go alone'),
+            ('direction', ('alone', 'east', 'smaller'), 'Go east towards the roar'),
+            ('sighting', ROUTES[0], 'Lower your eyes, in respect, and retreat'),
+            ('scream', ROUTES[0], 'Check on the scream'),
+            ('assess', ROUTES[0], 'Pause and assess the situation'),
+            ('cadet', ('alone', 'east', 'bigger'), 'Take on the larger cadet'),
+            ('tree', ROUTES[0], 'Climb the tallest tree for a better view'),
+            ('post_tree', ROUTES[0], 'Climb down the tree slowly and pursue the green'),
+        ):
+            with self.subTest(stage=stage, label=label):
+                self.assertEqual(select_stage(stage, plan, ['Other choice', label]), 1)
+
+    def test_near_matches_cannot_reverse_or_ambiguate_the_choice(self):
+        for stage, labels in (
+            ('company', ['Enter with two squadmates']),
+            ('direction', ['Go west toward the scent']),
+            ('direction', ['Head east away from the roar']),
+            ('sighting', ['Lower your eyes and back away']),
+            ('assess', ['Do not pause to assess']),
+            ('cadet', ['Charge the smaller cadet']),
+            ('cadet', ['Engage the smaller cadet', 'Take on the little cadet']),
+            ('tree', ['Climb the tallest tree or go to the valley']),
+            ('post_tree', ['Climb down slowly to pursue the shadow']),
+        ):
+            with self.subTest(stage=stage, labels=labels), self.assertRaises(StoryPositionError):
+                select_stage(stage, ROUTES[0], labels)
+
     def test_all_twenty_rows_progress_independently_for_all_nine_accounts(self):
         expected = [(company, direction, cadet) for company in COMPANIES
                     for direction, cadet in [('east', 'smaller'), ('east', 'bigger'),

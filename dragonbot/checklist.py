@@ -1,8 +1,9 @@
 """Ordered Threshing routes and per-account evidence."""
+import re
 from itertools import product
 from uuid import uuid4
 
-from .core import StoryPositionError, matching_choices, normalized
+from .core import StoryPositionError, normalized
 
 
 COMPANIES = ('alone', 'one', 'two', 'one-leave', 'two-leave')
@@ -51,7 +52,7 @@ CHOICES = {
     'cadet': {
         'smaller': ('Engage the smaller cadet', 'Engage Smaller Cadet'),
         # The diagram calls the bigger-target branch after assessment "Ignore Dagger".
-        'bigger': ('Ignore Dagger', 'Ignore the dagger'),
+        'bigger': ('Ignore the dagger', 'Engage the bigger cadet'),
     },
     'bullies': (
         ("Allow your squadmate to exact their own revenge", "Squadmate's revenge"),
@@ -74,6 +75,58 @@ CHOICES = {
          'Jump on its back'),
     ),
 }
+
+
+# Compare the whole action after folding common wording variants. Direction,
+# companion count, target and negation remain part of the comparison.
+WORDING = tuple((re.compile(pattern), replacement) for pattern, replacement in (
+    (r"\b(?:a single|a lone)\b", 'one'),
+    (r"\bsquad[- ]mate(s?)\b", r'squadmate\1'),
+    (r"^enter (?:the valley )?with (one|two) (?:of (?:your )?)?(?:your )?squadmates?$",
+     r'enter with \1 squadmate'),
+    (r"\b(?:head|go|walk)\s+(?=east\b|west\b)", ''),
+    (r"\btowards\b", 'toward'),
+    (r"\b(?:larger|bigger)\b", 'bigger'),
+    (r"\b(?:smaller|little) cadet\b", 'smaller cadet'),
+    (r"\b(?:take on|engage)\b", 'engage'),
+    (r"\b(?:check on|investigate)\b", 'investigate'),
+    (r"^pause (?:to |and )?assess$", 'assess situation'),
+    (r"^pause (?:to |and )?assess (?=(?:the )?situation\b)", 'assess '),
+    (r"^assess (?:the )?situation even though it may risk your squadmate's life$", 'assess situation'),
+    (r"^lower (?:your )?eyes in respect and retreat$", 'lower eyes and retreat'),
+    (r"^leave (?:your )?(squadmates?) and (?:go|continue) alone$", r'leave \1'),
+    (r"^climb down (?:the tree )?slowly (?:to |and )?pursue\b", 'climb down slowly to pursue'),
+    (r"^wait and pursue (?:the )?green$", 'climb down slowly to pursue green'),
+    (r"^(?:find (?:the )?tallest tree and climb|climb (?:the )?tallest tree) for (?:a )?better view$",
+     'climb tallest tree'),
+    (r"^(?:allow|let) (?:your )?squadmate (?:to )?(?:exact|take) (?:their (?:own )?)?revenge$",
+     "squadmate's revenge"),
+))
+FILLER_WORDS = {'a', 'an', 'the', 'your'}
+
+
+def choice_wording(label):
+    text = normalized(label).replace('&', ' and ')
+    # Preserve words and clause order. Punctuation alone does not change a match.
+    text = re.sub(r"[^\w'\s-]", ' ', text)
+    text = ' '.join(text.split())
+    for pattern, replacement in WORDING:
+        text = pattern.sub(replacement, text)
+    return ' '.join(word for word in text.split() if word not in FILLER_WORDS)
+
+
+def story_matches(labels, alternatives):
+    expected = {choice_wording(option) for option in alternatives if isinstance(option, str)}
+    prefixes = tuple(choice_wording(option['prefix']) + ' ' for option in alternatives
+                     if isinstance(option, dict))
+    matches = []
+    for index, label in enumerate(labels):
+        wording = choice_wording(label)
+        # Prefixes are used only for the existing recorded tree actions.
+        if wording in expected or (wording.startswith(prefixes) and
+                not re.search(r"\b(?:not|never|don't|instead|shadow)\b", wording)):
+            matches.append(index)
+    return matches
 
 
 def route_key(route):
@@ -110,11 +163,11 @@ def select_stage(stage, route, labels):
         # twin-green branch at the tree. Each preference still needs one match.
         matches = []
         for group in options:
-            matches = matching_choices(labels, group)
+            matches = story_matches(labels, group)
             if matches:
                 break
     else:
-        matches = matching_choices(labels, options)
+        matches = story_matches(labels, options)
     if len(matches) != 1:
         raise StoryPositionError(f'Expected one {stage.replace("_", " ")} option, found {len(matches)}')
     return matches[0]
@@ -150,7 +203,7 @@ def award_completion(record, evidence):
             return
     record.setdefault('checklist_completed', {}).setdefault(route_key(route), {
         'attempt_id': attempt['id'], 'accepted': accepted,
-        'ending': ('twin_greens' if matching_choices([accepted[-1]['label']], CHOICES['tree_encounter'][0])
+        'ending': ('twin_greens' if story_matches([accepted[-1]['label']], CHOICES['tree_encounter'][0])
                    else 'spicy_tree_red'),
         'cooldown_confirmation': evidence,
     })
