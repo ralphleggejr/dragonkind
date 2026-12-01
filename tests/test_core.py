@@ -6,7 +6,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from unittest.mock import patch
-from dragonbot.core import DEFAULT_CODE_REGEX, choose, extract_code, load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, locate_story_step, resume_story_failures
+from dragonbot.core import DEFAULT_CODE_REGEX, choose, extract_code, load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, resume_story_failures
 
 
 class Decisions(unittest.TestCase):
@@ -23,21 +23,6 @@ class Decisions(unittest.TestCase):
         self.assertEqual(choose(['Jump now and you can land on it’s back.'],
                                 ["jump now and you can land on it's back"]), 0)
 
-    def test_confirmed_dragon_branches_and_tree_label(self):
-        route = json.loads(Path('route.json').read_text())
-        branches = route['steps'][6]
-        for label in ('Lower your eyes and turn to face it', 'Lower your eyes in respect'):
-            self.assertEqual(choose(['Run away', 'Attack', label], branches), 2)
-        brown = ['RUN AND HOPE IT DIDN’T SEE YOU', 'LOWER YOUR EYES AND HOLD STILL',
-                 'LOWER YOUR EYES AND TURN TO FACE IT']
-        self.assertEqual(choose(brown, branches), 2)
-        self.assertEqual(locate_story_step(brown, route['steps']), 6)
-        with self.assertRaises(RuntimeError):
-            choose(['Lower your eyes and hold still'], branches)
-        self.assertEqual(route['steps'][7], ['Head deeper into the forest'])
-        self.assertEqual(choose(['Wait', 'Climb down slowly to pursue the sound'],
-                                route['steps'][route['shadow_checkpoint']]), 1)
-
     def test_recorded_prefix_requires_one_match_and_a_word_boundary(self):
         prefix = [{'prefix': 'Lower your eyes but keep your'}]
         self.assertEqual(choose(['Run', 'Lower your eyes but keep your head high'], prefix), 1)
@@ -48,16 +33,6 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             choose(['Run'], [{'prefix': ''}])
 
-    def test_resume_position_requires_a_unique_recorded_choice(self):
-        steps = json.loads(Path('route.json').read_text())['steps']
-        self.assertEqual(locate_story_step(['Lower your eyes and turn to face it', 'Run'], steps), 6)
-        self.assertEqual(locate_story_step(['Climb down slowly to pursue the sound', 'Wait'], steps), 18)
-        for labels in (['Continue'], ['An unknown choice'],
-                       ['Help your squadmate', 'Investigate the scream'],
-                       ['Lower your eyes and turn to face it', 'LOWER YOUR EYES AND TURN TO FACE IT']):
-            with self.subTest(labels=labels), self.assertRaises(RuntimeError):
-                locate_story_step(labels, steps)
-
     def test_shadow_in_any_option(self):
         self.assertTrue(shadow(['a', 'b', 'A shadow moves']))
         self.assertTrue(shadow(['shadow', 'b', 'c']))
@@ -66,7 +41,7 @@ class Decisions(unittest.TestCase):
         self.assertFalse(shadow(['a', 'b']))
 
     def test_tree_pause_email_retry_retains_option_details_and_account_scope(self):
-        from dragonbot.__main__ import alert
+        from dragonbot.__main__ import alert, retry_pending_notifications
         details = 'Options found: 3\n1. Climb down slowly\n2. Wait\n3. Follow the shadow'
         state = {'accounts': {'one@gmail.com': {'step': 18, 'next_run': 9000}}, 'global_pause': False}
         with tempfile.TemporaryDirectory() as directory:
@@ -75,7 +50,8 @@ class Decisions(unittest.TestCase):
                  patch('dragonbot.__main__.notify', side_effect=[RuntimeError(), None]) as mail:
                 alert(state, 'one@gmail.com', 'A story option mentions shadow', global_pause=False, details=details)
                 self.assertTrue(load_state(path)['accounts']['one@gmail.com']['notification_pending'])
-                alert(state, 'one@gmail.com', 'A story option mentions shadow', global_pause=False)
+                with patch('dragonbot.__main__.time.time', return_value=1e12):
+                    retry_pending_notifications(load_state(path), ['one@gmail.com'])
                 self.assertIn(details, mail.call_args.args[1])
                 saved = load_state(path)
                 self.assertFalse(saved['accounts']['one@gmail.com']['notification_pending'])
@@ -326,10 +302,6 @@ class Decisions(unittest.TestCase):
         route = json.loads(Path('route.json').read_text())
         self.assertEqual(len(set(route['accounts'])), 9)
         self.assertEqual(route['cooldown_seconds'], 14400)
-        self.assertEqual(route['steps'][route['shadow_checkpoint']],
-                         [{'prefix': 'Climb down slowly to pursue'}])
-        self.assertEqual(route['steps'][-1], [{'prefix': 'Lower your eyes but keep your'}])
-        self.assertTrue(route['recorded_ending'])
 
 
 if __name__ == '__main__':

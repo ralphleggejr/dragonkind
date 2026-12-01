@@ -8,7 +8,6 @@ from unittest.mock import patch
 from dragonbot.__main__ import handle_account_failure, retry_pending_notifications, run_scheduler
 from dragonbot.core import load_state
 from dragonbot.retries import (clear_retry_after_success, protected_pause, retryable_failure, schedule_retry)
-from dragonbot.rotation import begin_rotation, record_result
 from dragonbot.runtime import account_deadline, next_attempt
 
 REASON = 'Failure while waiting for the verification email (abort)'
@@ -146,18 +145,8 @@ class AutomaticRetries(unittest.TestCase):
                 with self.assertRaises(StopIteration):
                     run_scheduler()
                 self.assertEqual(played, [('failed', 1000), ('remaining', 1000), ('failed', 1300)])
-                self.assertEqual(mail.call_count, 2)
-                self.assertIn('error; retry scheduled', mail.call_args_list[0].args[0])
-                self.assertIn('COMPLETE WITH RETRIES', mail.call_args_list[1].args[0])
-                self.assertIn('Accounts awaiting automatic retry: 1', mail.call_args_list[1].args[1])
-
-    def test_failed_attempt_is_not_reported_twice(self):
-        state = {'accounts': {'a': {'status': 'active'}}, 'global_pause': False}
-        begin_rotation(state, ['a'])['in_progress'] = 'a'
-        state['accounts']['a'].update(status='paused', reason=REASON)
-        record_result(state, ['a'], 'a')
-        self.assertEqual(len(state['reporting_rotation']['results']['a']), 1)
-        self.assertTrue(state['reporting_rotation']['results']['a'][0]['attempted'])
+                mail.assert_called_once()
+                self.assertIn('error; retry scheduled', mail.call_args.args[0])
 
 
 if __name__ == '__main__':

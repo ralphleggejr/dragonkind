@@ -11,8 +11,6 @@ from .core import StoryPositionError
 
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 16 * 1024 * 1024
-# Leave room for all nine captures while retaining compatibility with older 2 MiB files.
-MAX_CAPTURE_BYTES = MAX_TOTAL_BYTES // 9
 RETENTION_SECONDS = 7 * 24 * 3600
 PNG_HEADER = b'\x89PNG\r\n\x1a\n'
 
@@ -21,28 +19,14 @@ class ScreenshotEvidenceError(StoryPositionError):
     pass
 
 
-OPTION_BOUNDS_JS = """(elements) => {
-    const rects = elements.flatMap(element => [...element.getClientRects()])
-        .filter(rect => rect.width > 0 && rect.height > 0);
-    if (!rects.length) return null;
-    const root = document.documentElement;
-    const left = Math.max(0, Math.min(...rects.map(rect => rect.left)) + scrollX - 12);
-    const top = Math.max(0, Math.min(...rects.map(rect => rect.top)) + scrollY - 12);
-    const right = Math.min(Math.max(root.scrollWidth, innerWidth), Math.max(...rects.map(rect => rect.right)) + scrollX + 12);
-    const bottom = Math.min(Math.max(root.scrollHeight, document.body.scrollHeight, innerHeight),
-                            Math.max(...rects.map(rect => rect.bottom)) + scrollY + 12);
-    return {x: left, y: top, width: right - left, height: bottom - top};
-}"""
-
-
 def image_root(state_path):
     return Path(state_path).parent / 'checkpoint-screenshots'
 
 
-def save_checkpoint_png(state_path, account, data, snapshot, stage):
+def save_checkpoint_png(state_path, account, data):
     if not isinstance(data, bytes) or not data.startswith(PNG_HEADER) or len(data) < 24:
         raise ScreenshotEvidenceError('Checkpoint capture did not produce a PNG image')
-    if len(data) > min(MAX_IMAGE_BYTES, MAX_CAPTURE_BYTES):
+    if len(data) > MAX_IMAGE_BYTES:
         raise ScreenshotEvidenceError('Checkpoint image exceeds the email attachment size limit')
     root = image_root(state_path)
     root.mkdir(parents=True, exist_ok=True)
@@ -58,11 +42,7 @@ def save_checkpoint_png(state_path, account, data, snapshot, stage):
     finally:
         temporary.unlink(missing_ok=True)
     return {'file': filename, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
-            'account': account, 'captured_at': datetime.now().astimezone().isoformat(), 'stage': stage,
-            'option_count': len(snapshot['options']), 'visible_count': snapshot['visible_count'],
-            'option_fingerprint': [[option['control'], option['text']] for option in snapshot['options']],
-            'all_visible': snapshot['all_visible'], 'animations_complete': snapshot['animations_complete'],
-            'verified_after_capture': False}
+            'account': account, 'captured_at': datetime.now().astimezone().isoformat()}
 
 
 def read_checkpoint_png(attachment, root):
@@ -85,23 +65,8 @@ def read_checkpoint_png(attachment, root):
     return data
 
 
-def rotation_screenshots(rotation):
-    attachments, missing = [], []
-    for index, account in enumerate(rotation['accounts'], 1):
-        results = rotation['results'].get(account, [])
-        image = next((result['tree_checkpoint_screenshot'] for result in reversed(results)
-                      if result.get('attempted') and result.get('tree_checkpoint_screenshot')), None)
-        if image is None or image.get('account') != account:
-            missing.append(account)
-            continue
-        safe_account = re.sub(r'[^a-zA-Z0-9._-]', '_', account)
-        attachments.append({**image, 'account': account,
-                            'name': f'{index:02d}-{safe_account}-tree-options.png'})
-    return attachments, missing
-
-
 def prune_checkpoint_images(state, root, now=None):
-    # Pending reports, active rounds and each account's latest evidence are pinned.
+    # Pending alerts and each account's latest evidence are pinned.
     pinned = set()
     def collect(value):
         if isinstance(value, dict):

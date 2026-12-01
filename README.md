@@ -1,6 +1,6 @@
 # Dragonkind automation
 
-Dockerized Python/Playwright runner for nine active accounts. **The original eight accounts completed a native Mac rotation, and the four-hour replay has been confirmed live. Native headless login returned HTTP 422; use visible Chromium on the Mac. Live shadow handling and Docker login still require validation.** The runner refuses to start until required configuration is supplied. It uses your explicit route rather than guessing which action is deadliest.
+Dockerized Python/Playwright runner for nine active accounts. **The original eight accounts completed a native Mac rotation, and the four-hour replay has been confirmed live. Native headless login returned HTTP 422; use visible Chromium on the Mac. Live shadow handling and Docker login still require validation.** The runner refuses to start until required configuration is supplied. It follows the per-account Threshing checklist.
 
 ## Run every four hours without keeping Terminal open
 
@@ -46,63 +46,31 @@ This also disables automatic starts at login. Start it again with `bash scripts/
 
 For a foreground windowless run instead, use `bash scripts/run-mac.sh --headless`. It still stops when that Terminal process exits; use the service for unattended scheduling.
 
-### Update end-of-run summary emails on an existing Mac service
+### Update an existing Mac service
 
-Wait until the bot is between attempts, with its browser closed, before updating. Stopping during an active story requires reviewing its interrupted-run pause. From the checkout already moved to Projects:
+Run this between attempts, when Chromium is closed:
 
 ```bash
-cd "$HOME/Projects/dragonkind-git" &&
-bash scripts/service-mac.sh stop &&
-git pull --ff-only &&
-bash scripts/service-mac.sh start &&
-bash scripts/service-mac.sh status
+cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh stop && git pull --ff-only origin main && bash scripts/service-mac.sh start && bash scripts/service-mac.sh status
 ```
 
-This preserves `.env`, protected account pauses, and all four-hour cooldowns. No reinstall or headless switch is needed. Known saved error pauses are converted to automatic retries; no account-reset commands are needed for the reported Gmail failure. The bot emails **one summary to `rljr.code@gmail.com` after all nine accounts have been handled**, plus **error alerts and immediate shadow alerts**. Normal checkpoint visits and successful individual retries do not send separate emails. No log viewer, Terminal session, or machine inspection is needed to receive the checks.
+The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Docker remains available for Windows.
 
-The summary lists every account's result, failure/pause reason, next eligible or retry time, retry count, and **every recorded checkpoint check**: timestamp, stage (initial, before selection, before submission), option count, **visible count (for example, 2 of 2), All options visible YES/NO, Animations complete YES/NO**, shadow YES/NO, reveal status, and each complete option label with its visibility. A summary marked **COMPLETE WITH RETRIES** means all accounts were handled but some have a scheduled retry; it does not claim that those attempts succeeded. Summary, error, and shadow emails go explicitly to `rljr.code@gmail.com`, even if `.env` has another `NOTIFY_TO`.
+### Per-account checklist
 
-A reporting rotation spans the staggered account deadlines: it waits for each eligible account's attempt, rather than sending a summary after each short scheduler pass. Previously protected/paused accounts are listed as skipped/paused and are not restarted. The round and its captured results survive service restarts, and each attempt is recorded once. Independent four-hour deadlines are preserved. An intentional manual/global stop ends the rotation with a **STOPPED EARLY** summary listing accounts that were not attempted. Recoverable failures no longer stop the remaining accounts. A third option without the word shadow still pauses that account and generates an error alert.
+Each of the nine accounts independently works through 20 rows. The company order is alone, with one squadmate, with two, with one then leave, and with two then leave. For each company, the runner tries east/smaller, east/bigger, west/smaller, then west/bigger. Companion departure happens before the initial east/west choice. The runner uses a documented first-sighting response, investigates the scream, pauses to assess before engaging the target cadet, and takes the tree at the final fork. The second direction and the disposition of the bullies do not define the row.
 
-### Automatic recovery from account and Gmail failures
+The runner prefers the twin-green branch after the tree and accepts a verified ending from the red below the tree as well. It confirms that the story ends and the site displays its cooldown. It saves accepted choices and checklist credit in `data/state.json` before logout, together with the cooldown evidence. Early deaths, unknown or ambiguous labels, and historical center routes earn no credit. A resumed run can earn credit when the saved choices and its current scene establish its progress. If an interrupted submission leaves the accepted choice uncertain, any remaining recognized scenes can be handled without earning credit. A cooldown seen at login by itself never earns credit. Accounts with all 20 rows retain progress and repeat the first route with the same checkpoint safeguards. The community predicts a shadow on the run after the 20th row. That prediction remains unverified.
 
-Recoverable login, verification-mail, navigation, story-inspection, and browser failures put only the affected account into `retry_wait`. Retries start after **five minutes**, then back off to 10, 20, 40, 80, and 160 minutes, with a **four-hour maximum** on later retries. They continue automatically while the scheduler runs. A saved site cooldown is always honored: `next_run` is retained, `retry_at` is stored separately, and the later deadline wins. Confirmed success or a verified site cooldown resets the failure counter. Fresh browser processes and the existing recorded login/site-position checks are used on each attempt; ambiguous choices are never selected.
+The PDF documents the branch structure and uses shortened labels. The [public walkthrough](https://dragonkindgame.wiki/threshing-answers/) supplies fuller companion and direction labels. The bigger-cadet route uses the diagram’s “Ignore Dagger” branch after assessment. The live wording and outcome for this branch remain unverified. An unfamiliar label is recorded in the story diagnostic and the account goes through the normal retry schedule.
 
-Saved pauses whose reasons identify a `Failure while ...`, an interrupted run, or the older in-progress-story condition are retried automatically after updating. Shadow pauses, any tree-checkpoint review (including more than two options), and unclassified/manual pauses are protected. A retry never clears those conditions or resets the website. In particular, the reported `Failure while waiting for the verification email (abort)` is recoverable, so it no longer stops accounts six through eight.
+### Cooldowns, pauses, and notifications
 
-Gmail IMAP disconnections during verification are reconnected up to three times within the original MFA timeout, without requesting extra codes for those reconnections. The original account, sender, new-message UID boundary, and read-only access are preserved. Changed mailbox UID validity requires a fresh login/code request. If recovery still fails, the account is scheduled for a later retry. A disconnected IMAP logout does not discard a verification code that was already read successfully.
+Each account keeps its own four-hour schedule. The runner honors the visible site's deadline or uses a conservative four hours from an observed cooldown panel when no timestamp is available. Recoverable failures use backoff, preserve existing cooldown deadlines, and recheck the site on the next attempt. The Chromium browser closes fully between attempts, and other eligible accounts continue.
 
-Each new error reason emails its account and next retry time immediately. Identical repeated errors for that account are suppressed until it succeeds; retries and updated deadlines remain in the batch summary. This keeps routine email limited to completed account rotations, errors, and shadow events.
+At the post-tree choice, the runner watches the whole active group, including hidden labels, for 120 seconds. It waits for all choices and reveal animations and checks the choices immediately before selection and submission. A shadow mention or third option pauses that account and triggers an alert. The runner leaves the decision to the user. Existing protected pauses survive updates.
 
-### Confirm the site's cooldown before replay
-
-After a recorded ending or a confirmed death, the runner reaches Rotunda and requires exactly one fully revealed cooldown label before it records a new cooldown. `COOLDOWN_SELECTOR` is required. When the panel exposes a `data-countdown` element with a timezone-aware `datetime`, that server-provided deadline is used. Invalid, expired, timezone-free, or ambiguous timestamps fail verification rather than creating a guessed timer. If the visibly confirmed panel exposes no machine-readable timestamp, the runner conservatively waits the configured four hours from the time it observed the panel; that fallback is explicitly labelled in the report.
-
-The observed panel, confirmation time, deadline source, observed deadline, and effective `next_run` are saved under `cooldown_confirmation` before clicking Sign out. A logout failure cannot erase that deadline, and a later existing deadline is never shortened. When the local timer expires, the next login checks the site's cooldown panel again before starting another story: if the site is still cooling down, the account signs out and waits for the newly confirmed deadline. No timer is reset to zero to force another attempt.
-
-The rotation email now includes **Site cooldown confirmed**, **Confirmed at**, **Confirmation source**, **Observed deadline**, and **Death screen observed**. Those are distinct facts: a cooldown panel alone is not claimed as a verified death screen. The exact-two-option, all-visible, and shadow guards remain active.
-
-### Two-minute tree observation and nine checkpoint screenshots in the final email
-
-When the post-tree options first appear, the bot starts a mandatory **120-second observation window** before taking its normal screenshot or making a selection. It polls the live option list throughout that window, including hidden labels, and stops that account immediately if a third option or any shadow mention appears. A stable pair of visible options cannot shorten the wait. Changed, unlabelled, or unavailable choices also stop the account. After the two minutes, all options and finite reveal animations must still finish; the existing checks around screenshot capture and submission remain mandatory. Restarting an interrupted attempt starts a fresh window. The final email records the required and elapsed observation times, start/finish times, and whether the window completed for each attempted account. This adds at least two minutes per checkpoint visit, about 18 minutes across nine accounts, while preserving each account's confirmed four-hour cooldown.
-
-Every account that reaches the post-tree choice must produce a real PNG of the complete options area **after all current options and their reveal animations finish, before the bot selects a radio**. The capture includes all associated labels, with a small margin, rather than the login screen or general account page. Screenshots use the page's actual animation state; animations are never fast-forwarded for checkpoint evidence. The bot reads the option list again after capture and again before Next Scene. If options change or capture fails, it does not proceed past that check.
-
-The single end-of-rotation email to `rljr.code@gmail.com` attaches one named PNG per account, normally **nine images for nine completed accounts**. Its image manifest includes account, capture time, visible/total option count, and whether the DOM was verified again after capture. A shadow alert is still sent immediately. The paused account then waits for its options to reveal naturally for its final-summary image, within the normal browser timeout. A never-revealed option remains marked hidden/unfinished; the image is not represented as a successful two-option check.
-
-Skipped accounts, failures before the checkpoint, and screenshot errors are listed explicitly with an `N of 9` image count. Older-round pictures are not substituted. If an account retries within the same rotation, the latest available checkpoint image from that rotation is used. A lost or corrupted file generates a screenshot-error summary with the other images attached; it is not silently presented as nine successful captures.
-
-Images are stored privately under `data/checkpoint-screenshots/`, outside Git, with portable filenames and integrity hashes recorded in the saved state. Queued email attachments survive restarts and transfers with the `data/` folder. Unreferenced images older than seven days are removed; current account evidence, an active rotation, and pending emails keep their images pinned. Cropped PNG size limits keep the nine-image message within Gmail's attachment limit. SMTP failures retry the same saved images automatically. No extra routine per-account emails are introduced.
-
-### Black-dragon route research
-
-The [research notes](docs/black-dragon-research.md) list the sources read and the cloud's remaining Reddit access restriction. The accessible unofficial guides did not supply a usable verified alternate sequence or reliable black-dragon odds. All nine configured accounts keep the existing route; no four-account split was invented. A traceable alternate sequence can be added for four accounts once it is available and its option labels are verified.
-
-Failed summary, error, and shadow deliveries are saved and retried automatically after five minutes when the scheduler next checks them, including during cooldowns or when all accounts are paused. Pending deliveries survive restarts; retrying a notification does not change an account's status or reschedule its game attempt. Previously queued individual check emails are folded into the next summary. Delivery uses the existing Gmail SMTP credentials. The bot needs network access and a running scheduler to send or retry mail. Copies of the checks remain in the local service log and saved state for troubleshooting.
-
-At the post-tree choice, the bot inspects the entire active radio group, including hidden labels and options omitted by a configured selector. It requires exactly two labelled, enabled options with no mention of shadow, waits for their finite reveal animations, then checks fresh DOM snapshots **before selecting Climb down slowly and again immediately before submitting Next Scene**. More than two options, a shadow in either of just two options, changed labels/order between checks, or an unlabelled/unavailable option pauses only that account. Shadow and protected-checkpoint error emails include all available checks immediately, and those results appear in the rotation summary. A screenshot remains local. These protected pauses are excluded from automatic retries until reviewed. These guards cover resumed stories too. Options appearing after initial inspection are checked again before either action; the bot cannot predict future content the site has not yet added to the page.
-
-Every radio-choice page uses the same visibility readiness check before selecting an option and immediately before Next Scene. It inspects all associated option labels, including labels outside the form, and waits for animations on both the choice group and its surrounding ancestors. Hidden labels, zero-size labels, transparent/inert containers, and containers with `content-visibility: hidden` prevent advancement. Finite reveal animations must finish; infinite decorative animations do not hold up the story. Intentionally dimmed unselected labels remain valid when visible. Each wait retains the configured maximum of five minutes; an unresolved reveal pauses the run and appears in its end-of-run summary. A known third/shadow option can trigger an immediate safety pause while still hidden, without advancing the story.
+Errors and tree checkpoint alerts go to `rljr.code@gmail.com`. Successful attempts and rotations are silent. Old queued routine summaries are discarded. Error screenshots mask verification, password, and text-entry fields and are attached when available. Failed deliveries retry from saved state, and repeated identical errors are suppressed until the account succeeds. Keep `data/` private because screenshots and logs contain story details. The scheduler retries pending notifications during cooldowns and protected pauses.
 
 ### Docker background mode on Mac or Windows
 
@@ -117,15 +85,6 @@ docker compose up -d
 The preflight performs automatic MFA but no story choices. The service then keeps its lightweight scheduler alive and opens a browser only for due accounts. View output with `docker compose logs -f dragonbot`; stop it with `docker compose down`. A successful native headless test does not verify Docker login.
 
 Docker cannot prevent its host from sleeping. On Windows, keep Docker Desktop running with Linux containers and configure plugged-in system sleep to Never while allowing the screen/display to turn off. On macOS, keep the host awake separately, or use the native LaunchAgent above. A screen saver or lock screen is fine for a headless container while the host remains awake. No container can keep working through a powered-off or sleeping host.
-
-## Behavior
-
-- Run accounts sequentially, requesting a fresh verification code for each login. Forward the full original email, including its original From/To headers, to `rljr.code@gmail.com` **after** the console asks for that account's code. If that account receives its code directly in this inbox, no forwarding is necessary. Do not forward stripped-down code-only messages or quoted email threads containing multiple codes.
-- Only new inbox messages received after the request boundary are considered. Match the intended account, original sender, and one unique code. Inbox messages are read without marking them read or deleting them. Codes and credentials are not deliberately logged or persisted.
-- Follow `route.json`. A radio choice plus its “Next Scene” submission is one route step; Continue and Brave Threshing controls are separate steps. Text matching ignores case, spacing, curly apostrophes, and final punctuation. Full labels require a unique exact match. The two remaining truncated labels from codegen use explicit word-boundary prefixes and still require one unique option. The current post-tree route follows “Climb down slowly to pursue…” and then “Lower your eyes but keep your…”.
-- At the configured post-tree checkpoint, inspect every option and its count, including hidden options in the active group. Require exactly two options without “shadow,” and recheck before selection and before Next Scene submission. Send one end-of-rotation summary containing all accounts' checks to `rljr.code@gmail.com`, with immediate error and shadow alerts. Any extra option or changed option list remains a protected pause for that account. Save a local screenshot and timestamped checks, close the browser, and continue other accounts. This does not preserve a live browser; reviewing a protected event may require manually signing in again.
-- Follow the latest recorded ending: two or three Continue buttons, then the Continue link to Rotunda. Require the visible `#cooldown-label` before saving that account's four-hour cooldown and clicking Profile → Sign out. Known terminal death messages remain supported for earlier endings. A generic Continue button alone never confirms completion. Confirm the email login form before moving to the next eligible account. Cooldowns and pauses survive restarts in `data/state.json`.
-- Timeouts, login-mail failures, browser failures, interrupted runs, and ordinary story-inspection failures schedule an automatic retry for that account while others continue. An ambiguous choice is re-inspected on retry and never guessed. Protected story events and explicit manual pauses remain paused. The runner never solves CAPTCHAs or bypasses MFA. Failed status emails remain pending and retry automatically without clearing protected pauses or cooldowns; queued deliveries survive restarts.
 
 ## Before you start
 
@@ -173,7 +132,6 @@ Edit the local `.env` file to include:
 ```dotenv
 MAIL_USER=rljr.code@gmail.com
 MAIL_PASSWORD=replace-with-your-google-app-password-without-spaces
-NOTIFY_TO=rljr.code@gmail.com
 SHADOW_PAUSE_SCOPE=account
 ```
 
@@ -204,7 +162,7 @@ Required live-site configuration:
 | `SIGN_OUT_SELECTOR` | `button.text-link[type="submit"]:text-is("Sign out")` in the visible profile popover |
 | `MFA_ORIGINAL_SENDER` | Confirmed sender: `hello@dragonkind.com` |
 
-`MFA_SELECTOR` is confirmed as `#next-code`. Code entry automatically advances to the page containing “Brave Threshing.” Set `MFA_AUTO_SUBMIT=true` and `AUTH_READY_SELECTOR=a.button[href="/archway"]`; leave `MFA_SUBMIT_SELECTOR` blank. Selectors for the supplied story controls are now included in `.env.example`. Each labeled option is selected and its linked radio input verified before clicking “Next Scene.” The post-death controls supplied by the user are now included: Continue, Rotunda, Profile, Sign out. The supplied terminal retry message now identifies the result, and `#cooldown-label` confirms the site cooldown after entering Rotunda. Death prose can vary. The current recorded route allows its bounded two/three-Continue ending and requires the site cooldown panel; earlier death paths still require the supplied terminal markers. Other unrecognized endings pause for review. One red-dragon walkthrough has completed in the native runner; the remaining branches and full rotation still need live validation. Existing `.env` files are not automatically updated from `.env.example`; copy the changed settings manually while preserving your password.
+`MFA_SELECTOR` is confirmed as `#next-code`. Code entry automatically advances to the page containing “Brave Threshing.” Set `MFA_AUTO_SUBMIT=true` and `AUTH_READY_SELECTOR=a.button[href="/archway"]`; leave `MFA_SUBMIT_SELECTOR` blank. Selectors for the supplied story controls are now included in `.env.example`. Each labeled option is selected and its linked radio input verified before clicking “Next Scene.” The post-death controls supplied by the user are now included: Continue, Rotunda, Profile, Sign out. The supplied terminal retry message now identifies the result, and `#cooldown-label` confirms the site cooldown after entering Rotunda. Death prose can vary. The checklist follows a bounded result sequence and requires the site cooldown panel. Unrecognized endings are retried. One red-dragon walkthrough has completed in the native runner; the remaining branches and full rotation still need live validation. Existing `.env` files are not automatically updated from `.env.example`; copy the changed settings manually while preserving your password.
 
 Selectors accept Playwright syntax, including CSS and `text=...`. Inspect the actual site in browser developer tools. Do not invent selectors or use a broad `button` selector. A password step, iframe, custom code widget, differently structured story branches, or a logout confirmation may require adapting this prototype after live inspection.
 
@@ -216,7 +174,7 @@ The default code regex matches the supplied “Your confirmation code is …” 
 
 The default `LOGIN_EMAIL_CASE=original` preserves the configured email spelling/case. Existing `.env` files should set `LOGIN_FLOW=recorded` and `LOGIN_EMAIL_CASE=original` to match the successful recording. The CSS login selector settings and paced keyboard entry remain available with `LOGIN_FLOW=custom`; `EMAIL_TYPING_DELAY_MS` only applies in that mode. There is no fixed page-loading or post-entry sleep, and the obsolete `EMAIL_SUBMIT_DELAY_SECONDS` setting is ignored. Both modes wait for the control to be rendered/actionable before clicking.
 
-Native form submission waits for DOM readiness and reports its HTTP status. An HTTP 422 response closes the browser, opens a fresh browser/form, and retries once, refreshing the inbox UID boundary before each submission. A second rejection, HTTP 429, or other HTTP 4xx/5xx response pauses and saves the rejection-page screenshot. The Docker HTTP 422 rejection remains unresolved in live testing; the recorded locator/input changes have only been validated with local browser fixtures.
+Native form submission waits for DOM readiness and reports its HTTP status. An HTTP 422 response closes the browser, opens a fresh browser/form, and retries once, refreshing the inbox UID boundary before each submission. A second rejection, HTTP 429, or other HTTP 4xx/5xx response schedules the account for retry and saves a masked screenshot when possible. The Docker HTTP 422 rejection remains unresolved in live testing; the recorded locator/input changes have only been validated with local browser fixtures.
 
 ### Slow intro and page loads
 
@@ -272,7 +230,7 @@ Stop the service on the old computer with `docker compose down`. Copy the projec
 
 ## Review a pause
 
-Read the notification and, if needed, `data/state.json` and local screenshots. General error screenshots may finish CSS animations for diagnostics; post-tree checkpoint evidence preserves the actual reveal state. The final email attaches only the cropped checkpoint PNGs, with their option-count and timing checks. Login/debug screenshots remain local and verification codes are not included in notification text. Screenshots contain story details; keep `data/` private.
+Read the notification and check `data/state.json` for the pause reason and checkpoint details. Screenshots of checkpoint errors preserve the current reveal state and mask text-entry fields.
 
 Known resumed story choices are identified from the visible page with `--resume-stories`. Shadow pauses still require your review; clear a selected account's pause only after handling the event and confirming that the site can re-enter its recorded route. Stop the service with `docker compose down`, then explicitly clear the selected account's pause:
 
@@ -281,7 +239,7 @@ docker compose run --rm dragonbot python -m dragonbot reset --account rljr.code@
 docker compose up
 ```
 
-This keeps any existing cooldown. Other configured accounts with a global-scope pause keep the runner paused until reviewed and reset. Accounts removed from the active `route.json` list retain their records and cooldowns but do not block the selected accounts. Account-only shadow pauses stay account-only. Re-adding an account with an unresolved global pause blocks the runner again. Do not reset merely to retry an unexplained page mismatch. Check pending mail notifications before resetting.
+This keeps any existing cooldown, completed checklist rows, and pending alerts. Other configured accounts with a global-scope pause keep the runner paused until reviewed and reset. Accounts removed from the active `route.json` list retain their records and cooldowns but do not block the selected accounts. Account-only shadow pauses stay account-only. Re-adding an account with an unresolved global pause blocks the runner again. Do not reset merely to retry an unexplained page mismatch. Check pending mail notifications before resetting.
 
 ## Development checks (optional)
 
@@ -384,53 +342,10 @@ The launcher reads your local `.env` and runs the full scheduler with native **v
 
 `--retry-login-errors` is an optional legacy recovery flag for saved step-0 HTTP 422 `LoginRequestRejected` failures. Normal startup now schedules retries for known saved login/mail/story errors automatically, so this flag is not needed for the current service. Protected shadow/unusual-option pauses remain intact, and all cooldown deadlines are preserved. Do not delete `data/state.json`.
 
-If a logged-in account already shows a site cooldown, the runner signs out, saves that account's advertised `data-countdown`/`datetime` deadline when available (otherwise a conservative four-hour delay), and moves on. An already-started game uses the recorded Continue your story entry and identifies its current position from visible choice labels. It can reveal up to three Continue-only pages to find a known choice or a result link. Unknown or ambiguous ordinary story choices are not selected; the account is re-inspected on a later automatic retry. It never infers story position from `/play` alone. Confirmed bot deaths retain their separate four-hour cooldowns. Shadow and unusual tree-checkpoint options remain protected account pauses.
+If a logged-in account is already cooling down, the runner confirms the site deadline, signs out, and moves on. It inspects resumed stories against the saved checklist choices and guards recognized post-tree scenes.
 
 One full visible-browser Mac rotation has completed for all eight accounts, including both recorded dragon branches, cooldown confirmation, logout, and account handoff. The user has also confirmed the four-hour replay. Native headless login returned HTTP 422, so keep the visible browser mode. Live shadow handling and Docker login still need validation.
 
 If the browser closes and the Terminal prompt returns after the first account, inspect `data/state.json`. A global pause stops the remaining accounts even when all addresses are configured. The console now prints the pause reason and distinguishes entering MFA, waiting for the verification form to close, waiting for authenticated controls, and waiting for the story start/cooldown panel. `Login confirmed (authenticated)` means that a logged-in control such as Profile was found; the scheduler still needs a recognized Brave Threshing/Continue your story entry or the site's cooldown panel before proceeding.
 
 Failures before the story starts also save `login_diagnostic` in that account's state and print it to the console. This contains only the known page path, document readiness, and counts/visibility of known controls. It excludes query strings, input values, verification codes, cookies, tokens, and page text. Share this diagnostic and the reported stage when troubleshooting. Do not delete the state or automatically clear unknown timeouts; retain cooldowns and review the cause before resetting the affected account. A successful login-only test does not clear an existing scheduler pause.
-
-## Apply the latest recorded story path and inspect resumed games
-
-The nine-account rotation accepts Brave Threshing or Continue your story for both entry controls. The brown-dragon choice is exactly “Lower your eyes and turn to face it”; the red choice is exactly “Lower your eyes in respect”. The old “Lower your eyes and hold still” option is no longer an accepted route choice because the brown page presents it alongside the recorded face-it option. At the tree, it counts and logs all current options, including hidden labels, and pauses that account on more than two options or any shadow mention. The safe two-option list is checked again before selecting the unique “Climb down slowly to pursue…” option and before submitting Next Scene. The route then clicks Continue twice and selects the unique “Lower your eyes but keep your…” option. It uses a single click and verifies the radio selection before Next Scene; the recorded double-click is unnecessary.
-
-A resumed game can begin at a known choice further along this route. The bot identifies the step from the labels actually visible, rather than replaying earlier choices or trusting a saved index. Continue-only pages reveal up to three pages to find a known choice or the result link. The result must lead to Rotunda and show the real cooldown label. Controls must finish appearing before clicks; each browser wait retains its five-minute maximum.
-
-To apply the update and recheck saved story-stage failures, stop any running bot with Control+C first, then run:
-
-```bash
-cd "$HOME/Downloads/dragonkind-git"
-git pull --ff-only
-bash scripts/run-mac.sh --resume-stories
-```
-
-`--resume-stories` is an optional legacy flag for immediately rechecking saved story-stage failures. Normal startup now schedules known saved story, login/mail, and interrupted-run failures automatically without the flag. Protected shadow and tree-checkpoint pauses, inactive records, and cooldown deadlines remain intact. No route index is required. Existing recorded-mode `.env` files work with the entry controls; preserve your mail credentials. All nine configured accounts, including `ralphleggejr@gmail.com`, are active again.
-
-Live output confirms that `ralphleggejr.apple@gmail.com` completed the red-dragon route, reached the site cooldown, signed out, and handed off to `leggetechsolutions@gmail.com`. That account resumed at the brown-dragon question, where both “hold still” and “turn to face it” were present. The updated route matches only “turn to face it”. Browser tests cover the simultaneous options in fresh and resumed games; the corrected brown branch, full rotation, and live shadow pause still need validation.
-
-Story inspection checks computed visibility and opacity on each control and its ancestors. A transparent future label is excluded while a Continue page is showing. When a choice group starts appearing, the bot waits for every current option and every finite reveal animation on the group, labels, or their ancestors before advancing. It repeats this check before selecting a radio and before submitting Next Scene. A third/shadow option detected in the active tree group can pause immediately even before revealing. Intentionally dimmed options from a saved radio selection remain selectable. Continue-page reveals are logged as they happen.
-
-The site's `step-in` animation initially gives later options `visibility: hidden`. These labels remain part of the current group's readiness check, even while hidden. For example, seeing “Enter the valley with two of your squadmates” does not trigger a decision before “Enter the valley alone” finishes revealing. The Next Scene button is not used as a readiness signal because the site hides it until a radio is selected. All current labels must appear within the configured browser timeout; there is no fixed reveal delay. Diagnostics include pending hidden labels and their visibility state if that wait expires.
-
-Page transitions also allow the new document's body to be temporarily absent while assets load. The Rotunda → Archway link and same-URL `/play` form submissions wait for DOM readiness after the transition. The bot clicks the action once; it does not repeat the click when the new page is still loading.
-
-If inspection still fails, the console prints `Story page diagnostic` and saves the same `story_diagnostic` under the account in `data/state.json`. It lists the known page path and the page's button/link/choice-label text, with `painted` flags to distinguish transparent controls. It excludes input values, MFA codes, cookies, link targets/query tokens, and general page text. Controlled story-position errors also state whether the position was ambiguous or the allowed Continue-page limit was reached. Share that diagnostic and pause reason to identify the actual unsupported page without another codegen recording.
-
-After applying the brown-choice correction, run `bash scripts/run-mac.sh --resume-stories`. This rechecks the saved story pause for `leggetechsolutions@gmail.com` without resetting the completed account's cooldown. The scheduler skips accounts whose saved cooldown is still active.
-
-## Restart with the restored eighth account
-
-After the site's four-hour cooldown has elapsed, stop the existing bot with Control+C and run:
-
-```bash
-cd "$HOME/Downloads/dragonkind-git"
-git pull --ff-only
-.venv/bin/python -m dragonbot reset --account ralphleggejr@gmail.com --confirm-site-reset
-bash scripts/run-mac.sh --resume-stories --retry-login-errors
-```
-
-The reset command clears only the restored account's old local pause and retains its saved cooldown deadline. It does not reset the website. The launcher also rechecks saved story failures and previous HTTP 422 login rejections for active accounts. Other shadow pauses and cooldown deadlines remain saved. Do not delete `data/state.json`; accounts whose deadlines are already past will run automatically, and a live site cooldown is checked after login.
-
-Live output confirms a complete visible-browser rotation for all eight accounts, and the user has confirmed the four-hour replay. Scheduling, resource cleanup between attempts, file locking, clean stopping, LaunchAgent configuration, and the post-tree count/repeated-check guards are tested locally. Native headless login returned HTTP 422; keep the working visible browser mode. The new shadow/count guard still needs a live event to validate it against the site.

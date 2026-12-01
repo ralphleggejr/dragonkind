@@ -7,14 +7,15 @@ import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from .core import choose, load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, locate_story_step, resume_story_failures, StoryPositionError, matching_choices
+from .core import load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, resume_story_failures, StoryPositionError, matching_choices
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
-from .rotation import begin_rotation, record_result, recover_finished_result, rotation_ready, rotation_summary
+from .checklist import (CHOICES, ENTRY, accept_choice, award_completion, fingerprint,
+    next_route, route_key, select_stage, stages, start_attempt)
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
-from .checkpoint_images import (OPTION_BOUNDS_JS, ScreenshotEvidenceError, image_root,
-    save_checkpoint_png, read_checkpoint_png, rotation_screenshots, prune_checkpoint_images)
+from .checkpoint_images import (ScreenshotEvidenceError, image_root,
+    save_checkpoint_png, read_checkpoint_png, prune_checkpoint_images)
 
 STATE = Path('data/state.json')
 TREE_REPORT_TO = 'rljr.code@gmail.com'
@@ -68,9 +69,6 @@ def configuration():
         raise RuntimeError('MFA_AUTO_SUBMIT must be true or false')
     if auto == 'false' and not os.environ.get('MFA_SUBMIT_SELECTOR'):
         raise RuntimeError('MFA_SUBMIT_SELECTOR is required when MFA_AUTO_SUBMIT=false')
-    scope = os.environ.get('SHADOW_PAUSE_SCOPE', 'account')
-    if scope not in ('global', 'account'):
-        raise RuntimeError('SHADOW_PAUSE_SCOPE must be global or account')
     return json.loads(Path('route.json').read_text())
 
 
@@ -174,7 +172,8 @@ class TreeCheckpointReview(StoryPositionError):
 
 CHOICE_OPTIONS_JS = """(group) => {
     const painted = """ + PAINTED_ELEMENT_JS + """;
-    const inputs = [...group.querySelectorAll('input[type="radio"]')];
+    const inputs = [...new Set([...group.querySelectorAll('input[type="radio"]'),
+        ...[...(group.elements || [])].filter(element => element.matches('input[type="radio"]'))])];
     // Inspect the whole active group, independent of CHOICES_SELECTOR or visibility.
     const labels = [...new Set([...group.querySelectorAll('label[for^="choice-"]'),
         ...inputs.flatMap(input => [...input.labels])])];
@@ -202,10 +201,8 @@ CHOICE_OPTIONS_JS = """(group) => {
         (animation.pending || !['finished', 'idle'].includes(animation.playState)));
     const visibleCount = options.filter(option => option.painted).length;
     const allVisible = options.length > 0 && visibleCount === options.length;
-    const bounds = """ + OPTION_BOUNDS_JS + """;
     return {options, visible_count: visibleCount, all_visible: allVisible,
-        animations_complete: !animating, settled: group.isConnected && allVisible && !animating,
-        capture_rect: bounds(labels)};
+        animations_complete: !animating, settled: group.isConnected && allVisible && !animating};
 }"""
 
 
@@ -239,63 +236,14 @@ def tree_choice_group(page, rows):
 def checkpoint_snapshot(page, group):
     if group is not None:
         return group.evaluate(CHOICE_OPTIONS_JS)
-    rows = read_story_controls(page, wait_all_choices=False)
-    options = [{'text': row['text'], 'control': None, 'painted': True, 'enabled': True}
-               for row in rows if row['tag'] == 'BUTTON']
-    rect = story_controls(page).evaluate_all("""(elements) => {
-        const bounds = """ + OPTION_BOUNDS_JS + """;
-        return bounds(elements.filter(element => element.tagName === 'BUTTON'));
-    }""")
-    return {'options': options, 'settled': bool(options), 'visible_count': len(options),
-            'all_visible': bool(options), 'animations_complete': True, 'capture_rect': rect}
-
-
-def capture_tree_screenshot(page, group, state, account, stage):
-    try:
-        page.wait_for_function('() => !document.fonts || document.fonts.status === "loaded"')
-        snapshot = checkpoint_snapshot(page, group)
-        rect = snapshot['capture_rect']
-        if not rect or rect['width'] <= 0 or rect['height'] <= 0:
-            raise ScreenshotEvidenceError('Checkpoint options have no screenshot area')
-        data = page.screenshot(type='png', clip=rect, full_page=True, animations='allow',
-                               caret='hide', scale='css')
-        evidence = save_checkpoint_png(STATE, account, data, snapshot, stage)
-    except ScreenshotEvidenceError:
-        raise
-    except Exception as error:
-        raise ScreenshotEvidenceError(f'Checkpoint screenshot capture failed ({type(error).__name__})') from None
-    evidence['capture_rect'] = rect
-    record = state['accounts'][account]
-    record['tree_checkpoint_screenshot'] = evidence
-    record.pop('tree_checkpoint_screenshot_error', None)
-    save_state(STATE, state)
-    return evidence
-
-
-def capture_paused_tree_screenshot(page, state, account):
-    group = None
-    try:
-        rows = read_story_controls(page, wait_all_choices=False)
-        group = tree_choice_group(page, rows)
-        if group is not None:
-            try:
-                page.wait_for_function("""(group) => {
-                    const inspect = """ + CHOICE_OPTIONS_JS + """;
-                    return !group.isConnected || inspect(group).settled;
-                }""", arg=group)
-            except Exception:
-                pass  # Capture the real, unfinished reveal as such; never force it to finish.
-        evidence = capture_tree_screenshot(page, group, state, account, 'paused checkpoint')
-        after = checkpoint_snapshot(page, group)
-        evidence['verified_after_capture'] = (bool(after['settled']) and
-            [[option['control'], option['text']] for option in after['options']] == evidence['option_fingerprint'])
-        save_state(STATE, state)
-    except Exception as error:
-        state['accounts'][account]['tree_checkpoint_screenshot_error'] = type(error).__name__
-        save_state(STATE, state)
-    finally:
-        if group is not None:
-            group.dispose()
+    controls = page.locator(os.environ['CHOICES_SELECTOR'])
+    rows = story_control_snapshot(page, controls)
+    options = [{'text': row['text'], 'control': None, 'painted': row['painted'], 'enabled': True}
+               for row in rows if row['tag'] == 'BUTTON' and normalized(row['text']) != 'continue']
+    visible_count = sum(option['painted'] for option in options)
+    all_visible = bool(options) and visible_count == len(options)
+    return {'options': options, 'settled': all_visible, 'visible_count': visible_count,
+            'all_visible': all_visible, 'animations_complete': True}
 
 
 def observe_tree_options(page, group, state, account, snapshot, inspect):
@@ -319,14 +267,18 @@ def observe_tree_options(page, group, state, account, snapshot, inspect):
             const painted = """ + PAINTED_ELEMENT_JS + """;
             const snapshot = group ? inspect(group) : (() => {
                 const options = [...document.querySelectorAll(selector)]
-                    .filter(element => element.tagName === 'BUTTON' && painted(element))
-                    .map(element => ({text: element.innerText.trim(), control: null, painted: true, enabled: !element.disabled}));
-                return {options, visible_count: options.length, all_visible: !!options.length,
-                    animations_complete: true, settled: !!options.length};
+                    .filter(element => element.tagName === 'BUTTON' && element.textContent.trim().toLowerCase() !== 'continue')
+                    .map(element => ({text: (element.innerText || element.textContent).trim(),
+                        control: null, painted: painted(element), enabled: !element.disabled}));
+                const visibleCount = options.filter(option => option.painted).length;
+                const allVisible = options.length > 0 && visibleCount === options.length;
+                return {options, visible_count: visibleCount, all_visible: allVisible,
+                    animations_complete: true, settled: allVisible};
             })();
-            const changed = JSON.stringify(snapshot.options.map(option => [option.control, option.text])) !== JSON.stringify(fingerprint);
-            if ((group && !group.isConnected) || changed || snapshot.options.length !== 2 ||
-                snapshot.options.some(option => /shadow/i.test(option.text) || !option.enabled || !option.text) ||
+            const found = snapshot.options.map(option => [option.control, option.text]);
+            const changed = fingerprint.length === 2 && JSON.stringify(found) !== JSON.stringify(fingerprint);
+            if ((group && !group.isConnected) || changed || found.length > 2 ||
+                snapshot.options.some(option => /shadow/i.test(option.text)) ||
                 performance.now() - started >= duration) return snapshot;
             return false;
         }""", arg={'group': group, 'selector': os.environ['CHOICES_SELECTOR'],
@@ -337,7 +289,7 @@ def observe_tree_options(page, group, state, account, snapshot, inspect):
         inspect(after, 'after observation')
         if group is not None and not group.evaluate('(element) => element.isConnected'):
             raise TreeCheckpointReview('Tree checkpoint changed during the observation window')
-        if [[option['control'], option['text']] for option in after['options']] != fingerprint:
+        if len(fingerprint) == 2 and [[option['control'], option['text']] for option in after['options']] != fingerprint:
             raise TreeCheckpointReview('Tree checkpoint options changed during the observation window')
         observation.update(completed=True, completed_at=datetime.now().astimezone().isoformat())
         return after
@@ -369,9 +321,9 @@ def check_tree_checkpoint(page, state, account, stage, expected=None):
         print(f'Tree checkpoint for {account}: ' + json.dumps(entry), flush=True)
         if entry['shadow_found']:
             raise TreeCheckpointReview('A post-tree story option mentions shadow')
-        if len(options) != 2:
+        if len(options) > 2 or (check_stage != 'initial' and len(options) != 2):
             raise TreeCheckpointReview(f'Tree checkpoint has {len(options)} options; expected exactly 2')
-        if any(not option['enabled'] or not option['text'] for option in options):
+        if check_stage != 'initial' and any(not option['enabled'] or not option['text'] for option in options):
             raise TreeCheckpointReview('Tree checkpoint has an unlabelled or unavailable option')
         fingerprint = [(option['control'], option['text']) for option in options]
         if expected is not None and fingerprint != expected:
@@ -399,19 +351,6 @@ def check_tree_checkpoint(page, state, account, stage, expected=None):
             fingerprint = inspect(snapshot, stage + ' after reveal')
         if not snapshot['settled']:
             raise TreeCheckpointReview('Tree checkpoint options did not finish revealing')
-        if stage == 'before selection':
-            evidence = capture_tree_screenshot(page, group, state, account, stage)
-            after = checkpoint_snapshot(page, group)
-            after_fingerprint = inspect(after, stage + ' after screenshot')
-            if after_fingerprint != fingerprint or not after['settled']:
-                raise TreeCheckpointReview('Tree checkpoint changed while its screenshot was captured')
-            rect = after['capture_rect']
-            original = evidence['capture_rect']
-            if (rect is None or any(abs(rect[key] - original[key]) > 1
-                                    for key in ('x', 'y', 'width', 'height'))):
-                raise ScreenshotEvidenceError('Checkpoint layout changed while its screenshot was captured')
-            evidence['verified_after_capture'] = True
-            save_state(STATE, state)
         return read_story_controls(page, wait_all_choices=False), fingerprint
     finally:
         if group is not None:
@@ -439,97 +378,32 @@ def tree_report_details(account, checks, outcome):
     return '\n'.join(lines)
 
 
-def finish_rotation_report(state, aborted=False):
-    rotation = state.get('reporting_rotation')
-    if rotation is None or not (aborted or rotation_ready(state)):
-        return
-    subject, body = rotation_summary(state, tree_report_details, aborted)
-    attachments, missing = rotation_screenshots(rotation)
-    body += (f'\n\nCheckpoint screenshots: {len(attachments)} of {len(rotation["accounts"])} accounts.\n'
-             'Images were captured from the options panel; normal evidence is taken after reveal, before selection.\n')
-    for image in attachments:
-        body += (f'\n{image["account"]}: {image["name"]}\nCaptured: {image["captured_at"]}\n'
-                 f'Visible options: {image["visible_count"]} of {image["option_count"]}; '
-                 f'rechecked after capture: {"YES" if image.get("verified_after_capture") else "NO"}\n')
-    if missing:
-        body += '\nNo screenshot from this round (skipped, not reached, or capture failed):\n' + '\n'.join(missing)
-    report = {'id': rotation['id'], 'kind': 'rotation', 'recipient': TREE_REPORT_TO,
-              'subject': subject, 'body': body, 'attachments': attachments,
-              'screenshot_accounts': len(rotation['accounts']),
-              'next_attempt': 0, 'attempts': 0}
-    state.setdefault('tree_report_outbox', []).append(report)
-    state['last_rotation_report'] = {'id': report['id'], 'status': 'pending'}
-    for account in rotation['accounts']:
-        state['accounts'].get(account, {}).pop('notification_deferred', None)
-    state.pop('reporting_rotation')
-    state.pop('deferred_tree_reports', None)
+def discard_routine_reports(state):
+    for key in ('tree_report_outbox', 'deferred_tree_reports', 'reporting_rotation',
+                'last_rotation_report'):
+        state.pop(key, None)
+    for record in state['accounts'].values():
+        record.pop('tree_checkpoint_screenshot', None)
+        record.pop('tree_checkpoint_screenshot_error', None)
+        deferred = record.pop('notification_deferred', False)
+        if deferred and not record.get('notification_urgent'):
+            # Old deferred pauses can still carry a protected error.
+            record['notification_pending'] = record.get('status') == 'paused'
+        if (record.get('status') not in ('paused', 'retry_wait', 'active', 'logging_out')
+                and not record.get('notification_urgent')):
+            record.pop('notification_pending', None)
     save_state(STATE, state)
 
 
-def migrate_individual_reports(state):
-    # Retain old undelivered checks in the next summary without mailing them one by one.
-    outbox = state.get('tree_report_outbox', [])
-    old = [report for report in outbox if report.get('kind') != 'rotation']
-    if old:
-        state.setdefault('deferred_tree_reports', []).extend(old)
-        state['tree_report_outbox'] = [report for report in outbox if report.get('kind') == 'rotation']
-
-
-def deliver_tree_reports(state):
-    for report in list(state.get('tree_report_outbox', [])):
-        if report.get('next_attempt', 0) > time.time():
-            continue
-        try:
-            attachments, unavailable = [], []
-            for image in report.get('attachments', []):
-                try:
-                    read_checkpoint_png(image, image_root(STATE))
-                    attachments.append(image)
-                except ScreenshotEvidenceError as error:
-                    unavailable.append(f'{image["account"]}: {error}')
-            subject, body = report['subject'], report['body']
-            if unavailable:
-                subject = 'SCREENSHOT ERROR - ' + subject
-                total = report.get('screenshot_accounts', len(report.get('attachments', [])))
-                body = body.replace(
-                    f'Checkpoint screenshots: {len(report.get("attachments", []))} of {total} accounts.',
-                    f'Checkpoint screenshots: {len(attachments)} of {total} accounts.')
-                body += '\n\nScreenshot attachment errors (these images were not attached):\n' + '\n'.join(unavailable)
-            if attachments:
-                notify(subject, body, recipient=report['recipient'], attachments=attachments,
-                       attachment_root=image_root(STATE))
-            else:
-                notify(subject, body, recipient=report['recipient'])
-        except Exception:
-            report['attempts'] += 1
-            report['next_attempt'] = time.time() + MAIL_RETRY_SECONDS
-            print('Rotation summary queued for automatic retry.', flush=True)
-        else:
-            state['tree_report_outbox'].remove(report)
-            record = state.get('last_rotation_report', {})
-            if record.get('id') == report['id']:
-                record.update(status='sent', sent_at=datetime.now().astimezone().isoformat())
-            print(f'Rotation summary sent to {report["recipient"]}.', flush=True)
-        save_state(STATE, state)
-        prune_checkpoint_images(state, image_root(STATE))
-
-
 def retry_pending_notifications(state, accounts):
-    deliver_tree_reports(state)
     for account in accounts:
         record = state['accounts'].get(account, {})
         if record.get('notification_pending') and record.get('notification_retry_at', 0) <= time.time():
-            if (record.get('notification_body') or record.get('notification_urgent')
-                    or 'shadow' in record.get('reason', '').casefold()):
-                deliver_account_notification(state, account)
-            else:
-                record.update(notification_pending=False, notification_deferred=True)
-                save_state(STATE, state)
+            deliver_account_notification(state, account)
 
 
 def notifications_pending(state, accounts):
-    return bool(state.get('tree_report_outbox')) or any(
-        state['accounts'].get(account, {}).get('notification_pending') for account in accounts)
+    return any(state['accounts'].get(account, {}).get('notification_pending') for account in accounts)
 
 
 def story_page_status(page):
@@ -618,15 +492,20 @@ def request_login_email(page, account, before_request=None, restart_page=None):
                 prepare_login(page)
 
 
-def click_transition(page, target, before_click=None):
+def click_transition(page, target, before_click=None, choice=None):
     wait_rendered(page, target)
     before = page.locator('body').inner_text()
     url = page.url
     if before_click is not None:
         before_click()
+    if choice is not None:
+        choice.evaluate('element => { window.dragonbotSubmittedChoice = element; }')
     target.click()
-    page.wait_for_function('(old) => location.href !== old.url || (document.body && document.body.innerText !== old.text)',
-                           arg={'text': before, 'url': url})
+    if choice is not None:
+        page.wait_for_function('() => !window.dragonbotSubmittedChoice?.isConnected')
+    else:
+        page.wait_for_function('(old) => location.href !== old.url || (document.body && document.body.innerText !== old.text)',
+                               arg={'text': before, 'url': url})
     # Missing or ambiguous choices after a transition fail closed.
     page.wait_for_load_state('domcontentloaded')
 
@@ -658,9 +537,20 @@ def execute_choice(page, selection, before_action=None):
     submit.first.wait_for(state='visible')
     if submit.count() != 1:
         raise RuntimeError('Expected one visible choice submit button')
-    click_transition(page, submit, before_click=(
-        lambda: before_action('before submission')) if before_action is not None
-        else lambda: wait_choice_options(page, selection))
+    def before_submit():
+        if before_action is not None:
+            before_action('before submission')
+        else:
+            wait_choice_options(page, selection)
+        if not page.evaluate('(id) => document.getElementById(id)?.checked === true', control_id):
+            raise StoryPositionError('The confirmed radio choice changed before submission')
+
+    original = selection.element_handle()
+    try:
+        click_transition(page, submit, before_click=before_submit, choice=original)
+    finally:
+        original.dispose()
+
 
 
 def report_login_progress(stage, progress=None):
@@ -794,6 +684,11 @@ def confirm_account_cooldown(page, route, state, account, context):
     evidence.update(context=context, scheduled_next_run=deadline,
                     death_screen_seen=context != 'already_cooling_on_login' and bool(record.get('death_screen_seen')))
     record.update(status='logging_out', next_run=deadline, cooldown_confirmation=evidence)
+    attempt = record.get('checklist_attempt', {})
+    if context != 'already_cooling_on_login' or attempt.get('ending_transition_confirmed'):
+        award_completion(record, evidence)
+    else:
+        record.pop('checklist_attempt', None)
     save_state(STATE, state)
     print(f'Site cooldown confirmed for {account}: {datetime.fromtimestamp(deadline).astimezone().isoformat()} '
           f'({evidence["source"]}).', flush=True)
@@ -812,10 +707,11 @@ def logout_from_profile(page):
 
 
 def account_ready_for_story(page, route, state, account, login_status):
-    if os.environ.get('LOGIN_FLOW', 'recorded') != 'recorded':
+    cooldown = page.locator(os.environ.get('COOLDOWN_SELECTOR') or '#cooldown-label')
+    recorded = os.environ.get('LOGIN_FLOW', 'recorded') == 'recorded'
+    if not recorded and not cooldown.is_visible():
         return True
     ready = login_locator(page, 'AUTH_READY_SELECTOR')
-    cooldown = page.locator(os.environ.get('COOLDOWN_SELECTOR') or '#cooldown-label')
     if login_status in ('in_progress', 'archway'):
         print('Opening Rotunda to use the recorded story entry path.', flush=True)
         page.goto('https://dragonkind.com/rotunda', wait_until='domcontentloaded')
@@ -837,83 +733,161 @@ def account_ready_for_story(page, route, state, account, login_status):
     return True
 
 
-def inspect_resumed_story(page, route, state, account):
-    # Continue-only pages reveal narrative; only a unique recorded choice identifies position.
-    for revealed in range(4):
-        result = page.get_by_role('link', name='Continue', exact=True).filter(visible=True)
-        terminal = visible(page, 'DEATH_SELECTOR')
-        story_controls(page).or_(result).or_(terminal).first.wait_for(state='visible')
-        if terminal.count():
-            return len(route['steps'])
-        rows = read_story_controls(page, wait_all_choices=False)
-        choices = [row for row in rows if row['tag'] == 'LABEL']
-        if choices:
-            # A resumed tree page gets the same count/hidden-option guard as a new
-            # run, before waiting on a potentially hidden extra option.
-            group = tree_choice_group(page, rows)
-            try:
-                all_labels = [option['text'] for option in group.evaluate(CHOICE_OPTIONS_JS)['options']]
-            finally:
-                group.dispose()
-            if matching_choices(all_labels, route['steps'][route['shadow_checkpoint']]):
-                return route['shadow_checkpoint']
-            rows = read_story_controls(page)
-            choices = [row for row in rows if row['tag'] == 'LABEL']
-            labels = [row['text'] for row in choices]
-            index = locate_story_step(labels, route['steps'])
-            state['accounts'][account]['step'] = index
-            save_state(STATE, state)
-            print(f'Resuming at story step {index + 1}, identified from the visible choices.', flush=True)
-            return index
-        results = [row for row in story_control_snapshot(page, result) if row['painted']]
-        if results:
-            finish_recorded_ending(page, route, state, account, allow_partial=True)
-            return None
-        onward_rows = [row for row in rows if row['tag'] == 'BUTTON' and normalized(row['text']) == 'continue']
-        if revealed == 3 or len(onward_rows) != 1:
-            raise StoryPositionError('Cannot identify the resumed story within three Continue pages')
-        onward = story_controls(page).nth(onward_rows[0]['index'])
-        print(f'Resumed story: revealing Continue page {revealed + 1}/3.', flush=True)
-        click_transition(page, onward)
-    raise StoryPositionError('Cannot identify the resumed story')
-
-
-def finish_recorded_ending(page, route, state, account, allow_partial=False):
-    # The supplied endings have two or three Continue buttons, then a Rotunda link.
-    # The site's actual cooldown panel, rather than these buttons, proves completion.
+def finish_story_result(page, route, state, account, result=None):
+    """Reach Rotunda through the observed result before committing any credit."""
     record = state['accounts'][account]
-    for count in range(4):
-        result = page.get_by_role('link', name='Continue', exact=True).filter(visible=True)
-        rows = read_story_controls(page)
-        if visible(page, 'DEATH_SELECTOR').count():
-            wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
+    attempt = record.get('checklist_attempt')
+    if attempt and not attempt.get('pending'):
+        expected = stages(attempt['route'])
+        if tuple(entry['stage'] for entry in attempt['accepted']) == expected:
+            attempt['tree_ending_verified'] = True
+    if result is not None:
+        target = urlsplit(urljoin(page.url, result.get_attribute('href') or ''))
+        if target.scheme != 'https' or target.netloc != 'dragonkind.com' or target.path != '/rotunda':
+            raise StoryPositionError('Story result link must lead to Rotunda')
+        click_transition(page, result)
+        if attempt and attempt.get('tree_ending_verified'):
+            attempt['ending_transition_confirmed'] = True
+            save_state(STATE, state)
+        confirm_account_cooldown(page, route, state, account, 'after_recorded_ending')
+        logout_from_profile(page)
+    else:
+        logout_after_death(page, on_cooldown=lambda: confirm_account_cooldown(
+            page, route, state, account, 'after_confirmed_death'))
+    record.update(status='cooldown', step=0)
+    save_state(STATE, state)
+
+
+def resumed_stage(plan, labels):
+    matches = []
+    for index, stage in enumerate(stages(plan)):
+        try:
+            select_stage(stage, plan, labels)
+        except StoryPositionError:
+            continue
+        matches.append(index)
+    if len(matches) != 1:
+        raise StoryPositionError('Cannot uniquely identify the resumed story choice')
+    return matches[0]
+
+
+def follow_checklist(page, route, state, account):
+    record = state['accounts'][account]
+    attempt = record.get('checklist_attempt')
+    plan = tuple(attempt['route']) if attempt else next_route(record)
+    index = len(attempt['accepted']) if attempt else None
+    tentative_start = False
+    onward_count = 0
+    for _ in range(70):
+        wait_story_ready(page, allow_result=True)
+        if visible(page, 'DEATH_SELECTOR').count() or (
+                (index is None or index < len(stages(plan))) and finish_known_death_pages(page)):
             record['death_screen_seen'] = True
-        onward_rows = [row for row in rows if row['tag'] == 'BUTTON' and normalized(row['text']) == 'continue']
-        if any(row['tag'] == 'LABEL' for row in rows):
-            raise StoryPositionError('Unexpected choice during the recorded ending')
+            wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
+            finish_story_result(page, route, state, account)
+            return
+        result = page.get_by_role('link', name='Continue', exact=True).filter(visible=True)
+        rows = read_story_controls(page, wait_all_choices=False)
+        action_rows = [row for row in rows if row['tag'] == 'LABEL']
         result_rows = [row for row in story_control_snapshot(page, result) if row['painted']]
         if result_rows:
-            if (not allow_partial and count not in (2, 3)) or len(result_rows) != 1 or onward_rows:
-                raise StoryPositionError('Unrecognized recorded ending')
-            result = result.nth(result_rows[0]['index'])
-            target = urlsplit(urljoin(page.url, result.get_attribute('href') or ''))
-            if target.scheme != 'https' or target.hostname != 'dragonkind.com' or target.path != '/rotunda':
-                raise StoryPositionError('Recorded result link must lead to Rotunda')
-            wait_rendered(page, result)
-            click_transition(page, result)
-            confirm_account_cooldown(page, route, state, account, 'after_recorded_ending')
-            logout_from_profile(page)
-            record.update(status='cooldown', step=0)
-            save_state(STATE, state)
-            print(f'Recorded ending, site cooldown, and sign-out confirmed for {account}.', flush=True)
+            if len(result_rows) != 1 or rows:
+                raise StoryPositionError('Story result has ambiguous continuation controls')
+            finish_story_result(page, route, state, account, result.nth(result_rows[0]['index']))
             return
-        if count == 3 or len(onward_rows) != 1:
-            raise StoryPositionError('Recorded ending exceeded its allowed Continue pages')
-        onward = story_controls(page).nth(onward_rows[0]['index'])
-        record['step'] = len(route['steps']) + count
-        save_state(STATE, state)
-        wait_rendered(page, onward)
-        click_transition(page, onward)
+        if not action_rows and os.environ.get('LOGIN_FLOW', 'recorded') != 'recorded':
+            controls = {normalized(label) for label in (*ENTRY, 'Continue')}
+            action_rows = [row for row in rows if normalized(row['text']) not in controls]
+        if not action_rows:
+            onward = [row for row in rows if normalized(row['text']) in
+                      {normalized(label) for label in (*ENTRY, 'Continue')}]
+            max_onward = 3 if index is not None and index == len(stages(plan)) else 12
+            if len(onward) != 1 or onward_count >= max_onward:
+                raise StoryPositionError('Expected one known story continuation')
+            label = normalized(onward[0]['text'])
+            starts_story = (label == 'brave threshing' and onward[0]['tag'] == 'BUTTON'
+                            and not tentative_start)
+            if starts_story:
+                attempt = start_attempt(record)
+                plan = tuple(attempt['route'])
+                index = 0
+                tentative_start = True
+                save_state(STATE, state)
+                print(f'{account} starting {route_key(plan)}.', flush=True)
+            elif label == 'continue your story' and attempt and not (
+                    attempt.get('entry_confirmed') or attempt['accepted'] or attempt.get('pending')):
+                record.pop('checklist_attempt', None)
+                attempt = None
+                index = None
+                save_state(STATE, state)
+            click_transition(page, story_controls(page).nth(onward[0]['index']))
+            if starts_story:
+                attempt['entry_confirmed'] = True
+                save_state(STATE, state)
+            onward_count += 1
+            continue
+
+        onward_count = 0
+        route_stages = stages(plan)
+        expected_stage = route_stages[index] if index is not None and index < len(route_stages) else None
+        group = tree_choice_group(page, rows)
+        try:
+            snapshot = checkpoint_snapshot(page, group)
+            all_labels = [option['text'] for option in snapshot['options']]
+        finally:
+            if group is not None:
+                group.dispose()
+        pending = attempt.get('pending') if attempt else None
+        if pending and (pending['stage'] != expected_stage or pending['options'] != fingerprint(all_labels)):
+            # An interrupted submit on a different scene cannot prove which choice the server accepted.
+            record.pop('checklist_attempt', None)
+            save_state(STATE, state)
+            attempt = None
+            index = None
+            expected_stage = None
+        checkpoint = (expected_stage == 'post_tree'
+                      or any(matching_choices(all_labels, options) for options in CHOICES['post_tree'])
+                      or shadow(all_labels))
+        if checkpoint:
+            if expected_stage == 'post_tree':
+                record['step'] = index
+            rows, expected = check_tree_checkpoint(page, state, account, 'initial')
+        else:
+            rows = read_story_controls(page)
+        action_tag = action_rows[0]['tag']
+        rows = [row for row in rows if row['tag'] == action_tag
+                and normalized(row['text']) != 'continue']
+        labels = [row['text'] for row in rows]
+        scene = fingerprint(labels)
+        if index is None:
+            index = resumed_stage(plan, labels)
+        if index >= len(route_stages):
+            raise StoryPositionError('Unexpected choice after the supported tree ending')
+        stage = route_stages[index]
+        selection = select_stage(stage, plan, labels)
+        label = labels[selection]
+        record['step'] = index
+        print(f'Story choice for {account} ({stage}): {label}', flush=True)
+
+        target = story_controls(page).nth(rows[selection]['index'])
+
+        def before_action(action):
+            if attempt and (action == 'before submission' or rows[selection]['tag'] != 'LABEL'):
+                attempt['pending'] = {'stage': stage, 'options': scene}
+                save_state(STATE, state)
+            if checkpoint:
+                check_tree_checkpoint(page, state, account, action, expected=expected)
+            elif rows[selection]['tag'] == 'LABEL':
+                wait_choice_options(page, target)
+            if normalized(target.inner_text()) != normalized(label):
+                raise StoryPositionError('The expected choice changed before clicking')
+
+        execute_choice(page, target, before_action=before_action)
+        if attempt:
+            accept_choice(attempt, stage, label)
+            save_state(STATE, state)
+        index += 1
+    raise StoryPositionError('Story exceeded its supported continuation limit')
 
 
 def logout_after_death(page, on_cooldown=None):
@@ -930,41 +904,85 @@ def logout_after_death(page, on_cooldown=None):
     logout_from_profile(page)
 
 
+def migrate_account_notification(record, account):
+    record.setdefault('error_outbox', []).append({
+        'subject': record.get('notification_subject', 'Dragonkind automation paused'),
+        'body': record.get('notification_body') or (
+            f'Account: {account}\nReason: {record.get("reason", "Paused")}\n' + record.get('notification_details', '')),
+        'retry_at': record.get('notification_retry_at', 0),
+    })
+
+
 def deliver_account_notification(state, account):
     record = state['accounts'][account]
-    body = record.get('notification_body') or (
-        f'Account: {account}\nReason: {record.get("reason", "Paused")}\n'
-        + record.get('notification_details', ''))
-    subject = record.get('notification_subject', 'Dragonkind automation paused')
-    record['notification_body'] = body
-    record['notification_subject'] = subject
-    try:
-        notify(subject, body, recipient=record.get('notification_recipient') or TREE_REPORT_TO)
-        record['notification_pending'] = False
-        record.pop('notification_retry_at', None)
-    except Exception:
-        record['notification_pending'] = True
-        record['notification_retry_at'] = time.time() + MAIL_RETRY_SECONDS
-        print('Notification could not be delivered; email will retry automatically.', flush=True)
-    save_state(STATE, state)
+    if not record.get('error_outbox') and record.get('notification_pending'):
+        migrate_account_notification(record, account)
+        save_state(STATE, state)
+    outbox = record.get('error_outbox', [])
+    for notice in list(outbox):
+        if notice.get('retry_at', 0) > time.time():
+            continue
+        body = notice['body']
+        attachment = notice.get('attachment')
+        if attachment:
+            try:
+                read_checkpoint_png(attachment, image_root(STATE))
+            except ScreenshotEvidenceError:
+                attachment = None
+                body += '\n\nThe saved screenshot could not be attached.'
+        try:
+            notify(notice['subject'], body, recipient=TREE_REPORT_TO,
+                   attachments=[attachment] if attachment else None, attachment_root=image_root(STATE))
+        except Exception:
+            notice['retry_at'] = time.time() + MAIL_RETRY_SECONDS
+            print('Notification could not be delivered; email will retry automatically.', flush=True)
+        else:
+            outbox.remove(notice)
+        record['notification_pending'] = bool(outbox)
+        if outbox:
+            record['notification_retry_at'] = min(item['retry_at'] for item in outbox)
+        else:
+            record.pop('notification_retry_at', None)
+        save_state(STATE, state)
 
 
-def queue_account_notification(state, account, subject, body):
+def queue_account_notification(state, account, subject, body, page=None, preserve_animations=False):
     record = state['accounts'][account]
-    record.update(notification_subject=subject, notification_body=body,
-                  notification_recipient=TREE_REPORT_TO, notification_pending=True,
-                  notification_urgent=True)
+    if record.get('notification_pending') and not record.get('error_outbox'):
+        migrate_account_notification(record, account)
+    notice = {'subject': subject, 'body': body, 'retry_at': 0}
+    record.setdefault('error_outbox', []).append(notice)
+    record.update(notification_pending=True, notification_urgent=True, notification_retry_at=0)
     save_state(STATE, state)
+    screenshot = save_failure_screenshot(page, account, preserve_animations=preserve_animations)
+    if screenshot:
+        notice['attachment'] = screenshot
+        record['last_error_screenshot'] = screenshot
+        save_state(STATE, state)
     deliver_account_notification(state, account)
 
 
 def save_failure_screenshot(page, account, preserve_animations=False):
-    if page is not None:
-        try:
-            page.screenshot(path=f'data/{account}-paused.png', full_page=True,
-                            animations='allow' if preserve_animations else 'disabled')
-        except Exception:
-            pass
+    if page is None:
+        return None
+    try:
+        masks = page.locator(
+            'input:not([type="radio"]):not([type="checkbox"]), textarea, [contenteditable], '
+            '[role="textbox"], .cell'
+        )
+        for setting in ('EMAIL_SELECTOR', 'MFA_SELECTOR'):
+            if os.environ.get(setting):
+                masks = masks.or_(page.locator(os.environ[setting]))
+        if preserve_animations:
+            options = page.locator('label[for^="choice-"]').filter(visible=True)
+            if options.count():
+                options.first.scroll_into_view_if_needed(timeout=2000)
+        data = page.screenshot(type='png', mask=[masks], caret='hide',
+                               animations='allow' if preserve_animations else 'disabled', timeout=5000)
+        evidence = save_checkpoint_png(STATE, account, data)
+        return {**evidence, 'name': 'dragonkind-error.png'}
+    except Exception:
+        return None
 
 
 def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None):
@@ -976,7 +994,6 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
         return
     schedule_retry(record, reason, time.time())
     refresh_global_pause(state, configured_accounts if configured_accounts is not None else list(state['accounts']))
-    save_failure_screenshot(page, account)
     retry_time = datetime.fromtimestamp(record['retry_at']).astimezone().isoformat()
     body = (f'Account: {account}\nError: {reason}\n'
             f'Automatic retry: {retry_time}\nFailure count: {record["retry_attempts"]}\n'
@@ -986,39 +1003,26 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
     print(f'Automatic retry scheduled for {account} at {retry_time}.', flush=True)
     if record.get('last_error_notified_reason') != reason:
         record['last_error_notified_reason'] = reason
-        queue_account_notification(state, account, f'Dragonkind error; retry scheduled - {account}', body)
+        queue_account_notification(state, account, f'Dragonkind error; retry scheduled - {account}', body, page)
     else:
         save_state(STATE, state)
 
 
-def alert(state, account, reason, page=None, global_pause=True, details=None, recipient=None, immediate=None,
+def alert(state, account, reason, page=None, global_pause=True, details=None,
           preserve_animations=False):
     record = state['accounts'].setdefault(account, {})
-    if immediate is None:
-        immediate = True
-    if details is not None:
-        record['notification_details'] = details
-    elif record.get('reason') != reason:
-        record.pop('notification_details', None)
-    if recipient is not None:
-        record['notification_recipient'] = recipient
-    elif record.get('reason') != reason:
-        record.pop('notification_recipient', None)
-    record.update(status='paused', reason=reason, notification_pending=immediate,
-                  notification_urgent=immediate, notification_deferred=not immediate,
+    duplicate = record.get('status') == 'paused' and record.get('reason') == reason
+    if duplicate:
+        return
+    if record.get('notification_pending') and not record.get('error_outbox'):
+        migrate_account_notification(record, account)
+    record.update(status='paused', reason=reason, notification_details=details or '',
                   pause_scope='global' if global_pause else 'account')
     state['global_pause'] = state['global_pause'] or global_pause
-    save_state(STATE, state)  # Persist the pause even if screenshot or mail fails.
     print(f'Paused {account}: {reason}. Scope: {record["pause_scope"]}.', flush=True)
-    save_failure_screenshot(page, account, preserve_animations=preserve_animations)
-    if not immediate:
-        print('Pause details will be included in the end-of-rotation summary.', flush=True)
-        return
-    body = (f'Account: {account}\nReason: {reason}\nStep: {record.get("step", 0)}\n'
-            'No further choices will be made for this paused scope.'
-            + ('\n\n' + record['notification_details'] if record.get('notification_details')
-               else '\nReview the emailed reason and saved site state.'))
-    queue_account_notification(state, account, 'Dragonkind automation paused', body)
+    body = (f'Account: {account}\nReason: {reason}\nStep: {record.get("step", 0)}'
+            + ('\n\n' + details if details else ''))
+    queue_account_notification(state, account, 'Dragonkind automation paused', body, page, preserve_animations)
 
 
 def play(browser, route, state, account, restart_browser=None):
@@ -1026,7 +1030,6 @@ def play(browser, route, state, account, restart_browser=None):
     context = browser.new_context()
     page = context.new_page()
     configure_page(page)
-    authenticated = False
     story_started = False
     phase = 'loading the page'
     def login_progress(stage):
@@ -1070,7 +1073,6 @@ def play(browser, route, state, account, restart_browser=None):
             code = wait_code(client, boundary, account)
         phase = 'completing login'
         login_status = complete_mfa(page, code, allow_existing_session=True, progress=login_progress)
-        authenticated = True
         print(f'Login confirmed ({login_status}) for {account}.', flush=True)
         phase = 'checking the story start or cooldown panel'
         if not account_ready_for_story(page, route, state, account, login_status):
@@ -1081,80 +1083,25 @@ def play(browser, route, state, account, restart_browser=None):
         record['death_screen_seen'] = False
         story_started = True
         phase = 'following the story route'
-        index = 0
-        resume_pending = False
-        while index < len(route['steps']):
-            if resume_pending and index > 0:
-                phase = 'inspecting the resumed story'
-                wait_story_ready(page, allow_result=True)
-                entry = page.get_by_role('button', name='Continue your story', exact=True).filter(visible=True)
-                if index != 1 or not entry.count():
-                    start = inspect_resumed_story(page, route, state, account)
-                    if start is None:
-                        return
-                    index = start
-                    resume_pending = False
-                    if index == len(route['steps']):
-                        break
-                phase = 'following the story route'
-            options = route['steps'][index]
-            record['step'] = index
-            save_state(STATE, state)
-            wait_story_ready(page)
-            if finish_known_death_pages(page):
-                break
-            checkpoint_guard = None
-            if index == route['shadow_checkpoint']:
-                rows, expected = check_tree_checkpoint(page, state, account, 'initial')
-                def checkpoint_guard(stage):
-                    check_tree_checkpoint(page, state, account, stage, expected=expected)
-            else:
-                rows = read_story_controls(page)
-            labels = [row['text'] for row in rows]
-            selection = choose(labels, options, allow_contains=options == ['Hope for the best'])
-            print(f'Story step {index + 1}: {labels[selection].strip()}', flush=True)
-            if index < 2 and normalized(labels[selection]) == 'continue your story':
-                resume_pending = True
-            execute_choice(page, story_controls(page).nth(rows[selection]['index']),
-                           before_action=checkpoint_guard)
-            index += 1
-        wait_story_ready(page)
-        if not visible(page, 'DEATH_SELECTOR').count():
-            if route.get('recorded_ending'):
-                phase = 'following the recorded ending and confirming site cooldown'
-                finish_recorded_ending(page, route, state, account)
-                return
-            if not finish_known_death_pages(page):
-                raise RuntimeError('Route ended without a confirmed death screen')
-        wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
-        record['death_screen_seen'] = True
-        phase = 'confirming site cooldown after death'
-        logout_after_death(page, on_cooldown=lambda: confirm_account_cooldown(
-            page, route, state, account, 'after_confirmed_death'))
-        record.update(status='cooldown', step=0)
-        save_state(STATE, state)
-        print(f'Confirmed death, site cooldown, and logout for {account}.', flush=True)
+        follow_checklist(page, route, state, account)
     except TreeCheckpointReview as error:
         checks = record.get('tree_checkpoint_checks', [])
         details = tree_report_details(account, checks, f'PAUSED: {error}')
-        alert(state, account, str(error), None,
-              global_pause=os.environ.get('SHADOW_PAUSE_SCOPE', 'account') == 'global',
-              details=details, recipient=TREE_REPORT_TO,
-              immediate=True, preserve_animations=True)
-        capture_paused_tree_screenshot(page, state, account)
+        alert(state, account, str(error), page, global_pause=False,
+              details=details, preserve_animations=True)
     except Exception as error:
-        if not story_started:
-            record['login_diagnostic'] = login_page_status(page)
-            print('Login page diagnostic: ' + json.dumps(record['login_diagnostic']), flush=True)
-        else:
-            record['story_diagnostic'] = story_page_status(page)
-            print('Story page diagnostic: ' + json.dumps(record['story_diagnostic']), flush=True)
+        try:
+            key, inspect = ('story_diagnostic', story_page_status) if story_started else ('login_diagnostic', login_page_status)
+            record[key] = inspect(page)
+            print(f'{key}: ' + json.dumps(record[key]), flush=True)
+        except Exception:
+            pass
         # Exception text can include sensitive DOM/input values; retain only its class.
         detail = f'{type(error).__name__}; {error}' if isinstance(error, (LoginRequestRejected, StoryPositionError)) else type(error).__name__
         reason = f'Failure while {phase} ({detail})'
-        checks = record.get('tree_checkpoint_checks', []) if record.get('step') == route['shadow_checkpoint'] else []
+        checks = record.get('tree_checkpoint_checks', [])
         handle_account_failure(state, account, reason,
-              page if authenticated or isinstance(error, LoginRequestRejected) else None,
+              page,
               details=tree_report_details(account, checks, f'RETRY SCHEDULED: {reason}') if checks else None,
               configured_accounts=route['accounts'])
     finally:
@@ -1193,7 +1140,8 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     route = configuration()
     state = load_state(STATE)
     active_accounts = route['accounts']
-    migrate_individual_reports(state)
+    discard_routine_reports(state)
+    prune_checkpoint_images(state, image_root(STATE))
     refresh_global_pause(state, active_accounts)
     if retry_rejected:
         retried = retry_login_rejections(state, active_accounts)
@@ -1209,24 +1157,13 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
         elif record.get('status') == 'paused' and retryable_failure(record):
             handle_account_failure(state, account, record['reason'], configured_accounts=active_accounts)
     refresh_global_pause(state, active_accounts)
-    recover_finished_result(state, active_accounts)
     save_state(STATE, state)
     print('Configured accounts: ' + ', '.join(active_accounts), flush=True)
     print('Browser mode: ' + ('headless (no visible windows).' if headless else 'visible Chromium.'), flush=True)
     last_schedule = None
     while True:
         retry_pending_notifications(state, active_accounts)
-        if state.get('reporting_rotation'):
-            begin_rotation(state, active_accounts)
-            finish_rotation_report(state, aborted=state['global_pause'])
-            save_state(STATE, state)
-            deliver_tree_reports(state)
-        deferred = any(state['accounts'].get(account, {}).get('notification_deferred') for account in active_accounts)
         if state['global_pause']:
-            if state.get('reporting_rotation') or deferred or state.get('deferred_tree_reports'):
-                begin_rotation(state, active_accounts)
-                finish_rotation_report(state, aborted=True)
-                deliver_tree_reports(state)
             if not notifications_pending(state, active_accounts):
                 print('Global pause is active. Review the emailed update or saved state.')
                 return
@@ -1243,31 +1180,20 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
                     record = state['accounts'].get(account, {})
                     if record.get('status') == 'paused' or account_deadline(record) > time.time():
                         continue
-                    begin_rotation(state, active_accounts)['in_progress'] = account
-                    save_state(STATE, state)
                     try:
                         run_account(playwright, route, state, account, headless=headless)
                     except Exception as error:
                         handle_account_failure(state, account,
                             f'Failure while starting or closing the browser ({type(error).__name__})',
                             configured_accounts=active_accounts)
-                    record_result(state, active_accounts, account)
                     save_state(STATE, state)
                     if state['global_pause']:
                         print('Global pause is active; the remaining accounts have not been started. Review data/state.json.', flush=True)
                         break
-                    finish_rotation_report(state)
-            deliver_tree_reports(state)
         if state['global_pause']:
             continue
         scheduled = next_attempt(state, active_accounts, time.time())
         if scheduled is None:
-            if (state.get('reporting_rotation') or state.get('deferred_tree_reports')
-                    or any(state['accounts'].get(account, {}).get('notification_deferred')
-                           for account in active_accounts)):
-                begin_rotation(state, active_accounts)
-                finish_rotation_report(state)
-                deliver_tree_reports(state)
             if notifications_pending(state, active_accounts):
                 print('All accounts are paused; waiting to retry pending emails with browsers closed.', flush=True)
                 time.sleep(60)
@@ -1435,7 +1361,13 @@ def main():
             state = load_state(STATE)
             refresh_global_pause(state, route['accounts'])
             old = state['accounts'].get(args.account, {})
-            state['accounts'][args.account] = {'next_run': old.get('next_run', 0)}
+            updated = {'next_run': old.get('next_run', 0)}
+            for key in ('checklist_completed', 'error_outbox', 'last_error_screenshot',
+                        'notification_pending', 'notification_retry_at', 'notification_urgent',
+                        'notification_body', 'notification_subject', 'notification_details'):
+                if key in old:
+                    updated[key] = old[key]
+            state['accounts'][args.account] = updated
             refresh_global_pause(state, route['accounts'])
             save_state(STATE, state)
     else:

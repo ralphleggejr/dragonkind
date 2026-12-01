@@ -9,6 +9,19 @@ from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeoutE
 from dragonbot.__main__ import play, prepare_login, complete_mfa, execute_choice, logout_after_death, finish_known_death_pages, configure_page, wait_story_ready, fill_login_email, submit_login_code_request, LoginRequestRejected, page_timeout_ms, inspect_login_submission, wait_rendered, request_login_email, replay_login_page, mail_login_page, confirm_login, account_ready_for_story, login_page_status, story_page_status, click_transition, check_tree_checkpoint, TreeCheckpointReview
 
 ROUTE = json.loads(Path('route.json').read_text())
+FIXTURE_STEPS = [
+    ['Brave Threshing'], ['Brave Threshing'], ['Continue'], ['Continue'],
+    ['Enter the valley alone'], ['Head east toward the roar'],
+    ['Lower your eyes and turn to face it'], ['Head deeper into the forest'],
+    ['Investigate the scream'], ['Help your squadmate'],
+    ["Pause to assess the situation even though it may risk your squadmate's life"],
+    ['Engage the smaller cadet'], ['Continue'],
+    ["Allow your squadmate to exact their own revenge"], ['Walk farther into the forest'],
+    ['Continue'], ['Find the tallest tree and climb for a better view'], ['Continue'],
+    [{'prefix': 'Climb down slowly to pursue'}], ['Continue'], ['Continue'],
+    [{'prefix': 'Lower your eyes but keep your'}],
+]
+FIXTURE_TREE = 18
 
 
 class BrowserFlow(unittest.TestCase):
@@ -36,17 +49,15 @@ class BrowserFlow(unittest.TestCase):
 
     def exercise(self, shadow=False, mail_failure=False, mismatch=False, auto_submit=False, forms=False, logout_flow=False, shadow_position=2, red_dragon=False, result_flow=False):
         rows = [[options[0]['prefix'] + ' the recorded continuation' if isinstance(options[0], dict)
-                 else options[0], 'Other choice'] for options in ROUTE['steps']]
+                 else options[0], 'Other choice'] for options in FIXTURE_STEPS]
         if red_dragon:
             rows[6] = ['Run away', 'Attack', 'Lower your eyes in respect']
         if forms:
-            rows[ROUTE['shadow_checkpoint']][0] = 'Climb down slowly to pursue the sound'
+            rows[FIXTURE_TREE][0] = 'Climb down slowly to pursue the sound'
         if mismatch:
             rows[0] = ['Unrecognized choice']
         if shadow:
-            rows[ROUTE['shadow_checkpoint']].insert(shadow_position, 'Follow the shadow')
-        if result_flow:
-            rows = rows[:20]  # Supplied fatal jump ends the route before its fallback choices.
+            rows[FIXTURE_TREE].insert(shadow_position, 'Follow the shadow')
         html = '''<html><body><script>
         const rows = ROWS; const forms = FORMS; const logoutFlow = LOGOUT_FLOW; const resultFlow = RESULT_FLOW; let n = -2;
         function draw() {
@@ -62,7 +73,7 @@ class BrowserFlow(unittest.TestCase):
                   ? '<a class="button" href="/archway" onclick="event.preventDefault();next()">Brave Threshing</a>'
                   : n === 1 ? '<button class="button" type="submit" data-step="6" onclick="next()">Brave Threshing</button>'
                   : '<button class="onward" data-page-next data-script-only type="button" onclick="next()">Continue</button>')
-                : rows[n].map(t=>'<button class="choice" onclick="next()">'+t+'</button>').join(''))+
+                : (['continue', 'brave threshing'].includes(rows[n][0].toLowerCase()) ? rows[n].slice(0,1) : rows[n]).map(t=>'<button class="choice" onclick="next()">'+t+'</button>').join(''))+
                 (forms ? '<button hidden data-page-next type="button">Continue</button>' : '');
         }
         function deathFlow() {
@@ -252,7 +263,6 @@ class BrowserFlow(unittest.TestCase):
         state, emails = self.exercise(auto_submit=True, forms=True, shadow=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
-        self.assertEqual(record['step'], ROUTE['shadow_checkpoint'])
         self.assertFalse(state['global_pause'])
         self.assertEqual(emails, 1)
 
@@ -321,16 +331,21 @@ class BrowserFlow(unittest.TestCase):
                                   resume_scene=0, transparent_future=False, delayed_shadow=False, unknown_resume=False,
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
-                                  notification_bodies=None):
+                                  notification_bodies=None, prior_record=None, departure=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
         context.expose_function('captureChoice', lambda text: selected.append(text))
         rows = [alternatives[0]['prefix'] + ' the recorded continuation'
-                if isinstance(alternatives[0], dict) else alternatives[0] for alternatives in ROUTE['steps'][2:]]
+                if isinstance(alternatives[0], dict) else alternatives[0] for alternatives in FIXTURE_STEPS[2:]]
         rows[4] = 'Lower your eyes in respect' if red else 'Lower your eyes and turn to face it'
         rows[16] = 'Climb down slowly to pursue the sound'
-        rows[19] = 'Lower your eyes but keep your head high'
+        rows[19] = 'Lower your eyes but keep your body neutral, letting them decide'
+        if departure:
+            rows[2] = 'Enter with two of your squadmates'
+            rows.insert(3, 'Leave your squadmates and continue alone')
+            rows[4] = 'Head west toward the scent'
+            rows[10] = 'Ignore the dagger'
         if unknown_resume:
             rows[resume_scene] = 'Unrecorded detour'
         entry = 'Continue your story' if resumed else 'Brave Threshing'
@@ -357,8 +372,8 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
-                    if(scene===4 && !RED_DRAGON) options=['Run and hope it didn’t see you', 'Lower your eyes and hold still', label];
-                    if(scene===16 && (SHADOW || EXTRA_OPTION!==null)) options.push(EXTRA_OPTION || 'Follow the shadow');
+                    if(label==='Lower your eyes and turn to face it' && !RED_DRAGON) options=['Run and hope it didn’t see you', 'Lower your eyes and hold still', label];
+                    if(label.startsWith('Climb down slowly to pursue') && (SHADOW || EXTRA_OPTION!==null)) options.push(EXTRA_OPTION || 'Follow the shadow');
                     if(STAGGERED_VALLEY && scene===2) options=['Enter the valley with two of your squadmates', 'Enter the valley with three of your squadmates', label];
                     document.body.innerHTML=`<p>Scene ${scene}</p><form id="choices" onsubmit="event.preventDefault();const input=this.querySelector(':checked');if(input){captureChoice(this.querySelector('label[for='+input.id+']').textContent);next()}">`+
                       options.map((text,i)=>`<div class="choice ${STAGGERED_VALLEY && scene===2 && i>0 ? 'late-option' : ''}" style="animation-delay:${i*.15}s"><input hidden type="radio" required name="choice" id="choice-${i}" value="${i}"><label for="choice-${i}">${text}</label></div>`).join('')+
@@ -406,7 +421,7 @@ class BrowserFlow(unittest.TestCase):
         context.route('https://dragonkind.com/**', site)
         wrapped = MagicMock()
         wrapped.new_context.return_value = context
-        state = {'accounts': {}, 'global_pause': False}
+        state = {'accounts': {account: prior_record} if prior_record else {}, 'global_pause': False}
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {'LOGIN_FLOW': 'recorded', 'LOGIN_EMAIL_CASE': 'original',
                     'PAGE_LOAD_TIMEOUT_SECONDS': '1', 'MFA_AUTO_SUBMIT': 'true',
@@ -418,7 +433,7 @@ class BrowserFlow(unittest.TestCase):
                  patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
                  patch('dragonbot.__main__.inbox'), patch('dragonbot.__main__.highwater', return_value=10), \
                  patch('dragonbot.__main__.wait_code', return_value='ABC123'), \
-                 patch('dragonbot.__main__.notify') as notify, patch('dragonbot.__main__.save_failure_screenshot'):
+                 patch('dragonbot.__main__.notify') as notify, patch('dragonbot.__main__.save_failure_screenshot', return_value=None):
                 play(wrapped, ROUTE, state, account)
                 saved = json.loads((Path(directory) / 'state.json').read_text())
                 if notification_bodies is not None:
@@ -433,22 +448,81 @@ class BrowserFlow(unittest.TestCase):
         self.assertIn('Lower your eyes and turn to face it', selected)
         self.assertNotIn('Lower your eyes and hold still', selected)
         self.assertIn('Climb down slowly to pursue the sound', selected)
-        self.assertIn('Lower your eyes but keep your head high', selected)
+        self.assertIn('Lower your eyes but keep your body neutral, letting them decide', selected)
         self.assertEqual(requests.count('/rotunda'), 2)
         self.assertEqual(requests[-1], '/')
         self.assertEqual(emails, 0)
         self.assertEqual(notifications, [])
         checks = state['accounts'][ROUTE['accounts'][0]]['tree_checkpoint_checks']
         self.assertEqual([check['stage'] for check in checks],
-                         ['initial', 'after observation', 'before selection', 'before selection after screenshot', 'before submission'])
-        self.assertTrue(state['accounts'][ROUTE['accounts'][0]]['tree_checkpoint_screenshot']['verified_after_capture'])
+                         ['initial', 'after observation', 'before selection', 'before submission'])
+        self.assertNotIn('last_error_screenshot', state['accounts'][ROUTE['accounts'][0]])
+        self.assertIn('alone/east/smaller', state['accounts'][ROUTE['accounts'][0]]['checklist_completed'])
         self.assertTrue(all(check['all_visible'] and check['animations_complete'] for check in checks))
+
+    def test_two_companion_departure_uses_solo_direction_before_assessing_bigger_cadet(self):
+        from dragonbot.checklist import ROUTES, route_key
+
+        target = ('two-leave', 'west', 'bigger')
+        prior_record = {'checklist_completed': {
+            route_key(plan): {} for plan in ROUTES[:ROUTES.index(target)]}}
+        state, _, selected, emails = self.exercise_latest_recording(
+            departure=True, prior_record=prior_record)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[:3], [
+            'Enter with two of your squadmates', 'Leave your squadmates and continue alone',
+            'Head west toward the scent'])
+        self.assertLess(selected.index("Pause to assess the situation even though it may risk your squadmate's life"),
+                        selected.index('Ignore the dagger'))
+        self.assertIn(route_key(target), record['checklist_completed'])
+        self.assertEqual(emails, 0)
+
+    def test_attributable_resumed_story_retains_same_attempt(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        prior_record = {}
+        attempt = start_attempt(prior_record)
+        attempt['entry_confirmed'] = True
+        for stage, label in [('company', 'Enter the valley alone'),
+                             ('direction', 'Head east toward the roar')]:
+            accept_choice(attempt, stage, label)
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], 'Lower your eyes and turn to face it')
+        self.assertEqual(record['checklist_completed']['alone/east/smaller']['attempt_id'], attempt['id'])
+        self.assertEqual(emails, 0)
+
+    def test_unknown_resumed_story_can_finish_without_checklist_credit(self):
+        state, _, _, emails = self.exercise_latest_recording(resumed=True, resume_scene=4)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertNotIn('checklist_completed', record)
+        self.assertEqual(emails, 0)
+
+    def test_changed_scene_after_interrupted_submit_drops_credit(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        prior_record = {}
+        attempt = start_attempt(prior_record)
+        attempt['entry_confirmed'] = True
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        attempt['pending'] = {'stage': 'direction', 'options': ['head east toward the roar', 'another choice']}
+        state, _, _, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertNotIn('checklist_completed', record)
+        self.assertNotIn('checklist_attempt', record)
+        self.assertEqual(emails, 0)
 
     def test_continue_your_story_recording_accepts_three_ending_pages(self):
         state, requests, selected, _ = self.exercise_latest_recording(resumed=True, ending_pages=3)
         self.assertEqual(state['accounts'][ROUTE['accounts'][0]]['status'], 'cooldown')
         self.assertIn('/archway', requests)
-        self.assertEqual(selected[-1], 'Lower your eyes but keep your head high')
+        self.assertEqual(selected[-1], 'Lower your eyes but keep your body neutral, letting them decide')
 
     def test_new_red_walkthrough_uses_same_recorded_post_tree_path(self):
         state, _, selected, _ = self.exercise_latest_recording(red=True)
@@ -466,7 +540,6 @@ class BrowserFlow(unittest.TestCase):
         state, requests, selected, emails = self.exercise_latest_recording(shadow_option=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
-        self.assertEqual(record['step'], ROUTE['shadow_checkpoint'])
         self.assertFalse(state['global_pause'])
         self.assertNotIn('Climb down slowly to pursue the sound', selected)
         self.assertEqual(requests.count('/rotunda'), 1)
@@ -478,7 +551,6 @@ class BrowserFlow(unittest.TestCase):
             extra_option='Follow an unfamiliar movement', notification_bodies=notifications)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
-        self.assertEqual(record['step'], ROUTE['shadow_checkpoint'])
         self.assertEqual(record['pause_scope'], 'account')
         self.assertFalse(state['global_pause'])
         self.assertNotIn('Climb down slowly to pursue the sound', selected)
@@ -488,7 +560,6 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(check['option_count'], 3)
         self.assertFalse(check['shadow_found'])
         self.assertEqual(len(notifications), 1)
-        self.assertFalse(record['notification_deferred'])
         self.assertIn('Options found: 3', record['notification_details'])
         for option in check['options']:
             self.assertIn(option['text'], record['notification_details'])
@@ -513,7 +584,7 @@ class BrowserFlow(unittest.TestCase):
                                     selector='label[for^="choice-"]', other_text='Another choice', setup_script='',
                                     ancestor_animated=False):
         context = self.browser.new_context()
-        state = {'accounts': {'one@gmail.com': {'step': ROUTE['shadow_checkpoint'], 'next_run': 123}},
+        state = {'accounts': {'one@gmail.com': {'step': FIXTURE_TREE, 'next_run': 123}},
                  'global_pause': False}
         try:
             page = context.new_page()
@@ -565,7 +636,7 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual((selections, submissions), (1, 1))
         checks = state['accounts']['one@gmail.com']['tree_checkpoint_checks']
         self.assertEqual([check['stage'] for check in checks],
-                         ['initial', 'after observation', 'before selection', 'before selection after screenshot', 'before submission'])
+                         ['initial', 'after observation', 'before selection', 'before submission'])
         self.assertTrue(all(check['option_count'] == 2 and not check['shadow_found'] for check in checks))
         self.assertIn('Climb down slowly to pursue the sound', log)
         self.assertIn('Another choice', log)
@@ -674,7 +745,6 @@ class BrowserFlow(unittest.TestCase):
         state, _, selected, emails = self.exercise_latest_recording(resumed=True, resume_scene=16, shadow_option=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
-        self.assertEqual(record['step'], ROUTE['shadow_checkpoint'])
         self.assertFalse(state['global_pause'])
         self.assertEqual(selected, [])
         self.assertEqual(emails, 1)
@@ -732,7 +802,7 @@ class BrowserFlow(unittest.TestCase):
         state, _, selected, _ = self.exercise_latest_recording(resumed=True, resume_scene=4, unknown_resume=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'retry_wait')
-        self.assertIn('Cannot uniquely identify the current story step', record['reason'])
+        self.assertIn('Cannot uniquely identify the resumed story choice', record['reason'])
         self.assertIn('Unrecorded detour', [row['text'] for row in record['story_diagnostic']['controls']])
         self.assertEqual(selected, [])
 

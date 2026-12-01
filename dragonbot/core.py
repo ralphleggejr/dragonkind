@@ -37,19 +37,6 @@ class StoryPositionError(RuntimeError):
     """A controlled story-inspection explanation, safe to include in logs."""
 
 
-def locate_story_step(labels, steps):
-    candidates = []
-    for index, alternatives in enumerate(steps[2:], 2):
-        matches = matching_choices(labels, alternatives)
-        if len(matches) > 1:
-            raise StoryPositionError('Multiple options match a recorded story step')
-        if matches:
-            candidates.append(index)
-    if len(candidates) != 1:
-        raise StoryPositionError('Cannot uniquely identify the current story step')
-    return candidates[0]
-
-
 def shadow(labels):
     return any('shadow' in normalized(label) for label in labels)
 

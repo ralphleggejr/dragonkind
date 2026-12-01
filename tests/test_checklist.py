@@ -1,0 +1,136 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from dragonbot.__main__ import confirm_account_cooldown, finish_story_result
+from dragonbot.checklist import (COMPANIES, ROUTES, accept_choice, alternatives,
+                                 next_route, route_key, select_stage, stages, start_attempt)
+from dragonbot.core import StoryPositionError, load_state
+
+
+def example_label(stage, route):
+    options = alternatives(stage, route)
+    if stage in ('sighting', 'bullies', 'fork', 'post_tree', 'tree_encounter'):
+        options = options[0]
+    label = options[0]
+    return label['prefix'] + ' the green' if isinstance(label, dict) else label
+
+
+def record_attempt(record, ending=True):
+    attempt = start_attempt(record)
+    plan = tuple(attempt['route'])
+    for stage in stages(plan):
+        accept_choice(attempt, stage, example_label(stage, plan))
+    if ending:
+        attempt['tree_ending_verified'] = True
+    return attempt
+
+
+class Checklist(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / 'state.json'
+        self.route = json.loads(Path('route.json').read_text())
+        self.state = {'accounts': {a: {} for a in self.route['accounts']}, 'global_pause': False}
+        self.account = self.route['accounts'][0]
+        self.record = self.state['accounts'][self.account]
+        for setting in (
+            patch('dragonbot.__main__.STATE', self.path),
+            patch('dragonbot.__main__.observe_site_cooldown',
+                  return_value={'observed_deadline': 14400, 'source': 'test'}),
+            patch('builtins.print'),
+        ):
+            setting.start()
+            self.addCleanup(setting.stop)
+
+    def cool(self, account=None, context='after_recorded_ending'):
+        confirm_account_cooldown(None, self.route, self.state, account or self.account, context)
+
+    def test_all_twenty_rows_progress_independently_for_all_nine_accounts(self):
+        expected = [(company, direction, cadet) for company in COMPANIES
+                    for direction, cadet in [('east', 'smaller'), ('east', 'bigger'),
+                                             ('west', 'smaller'), ('west', 'bigger')]]
+        for plan in expected:
+            for account, record in self.state['accounts'].items():
+                self.assertEqual(next_route(record), plan)
+                attempt = record_attempt(record)
+                labels = {entry['stage']: entry['label'] for entry in attempt['accepted']}
+                self.assertEqual('departure' in labels, plan[0].endswith('-leave'))
+                self.assertIn(plan[1], labels['direction'].lower())
+                self.assertIn(labels['cadet'], alternatives('cadet', plan))
+                self.cool(account)
+        for record in load_state(self.path)['accounts'].values():
+            self.assertEqual(list(record['checklist_completed']), [route_key(plan) for plan in expected])
+            self.assertEqual(next_route(record), ROUTES[0])
+        self.assertEqual(len({record['checklist_completed']['alone/east/smaller']['attempt_id']
+                              for record in self.state['accounts'].values()}), 9)
+
+    def test_completion_requires_attributed_accepted_choices_tree_result_and_cooldown(self):
+        self.cool(context='already_cooling_on_login')
+        self.assertNotIn('checklist_completed', self.record)
+        for change in ('missing_assess', 'charge', 'valley', 'center', 'uncertain', 'no_tree_ending', 'cooldown_only'):
+            with self.subTest(change=change):
+                attempt = record_attempt(self.record)
+                accepted = {row['stage']: row for row in attempt['accepted']}
+                context = 'after_recorded_ending'
+                if change == 'missing_assess':
+                    attempt['accepted'].remove(accepted['assess'])
+                elif change == 'charge':
+                    accepted['assess']['label'] = 'Charge the other cadet'
+                elif change == 'valley':
+                    accepted['tree']['label'] = 'Continue to valley center'
+                elif change == 'center':
+                    accepted['direction']['label'] = 'Head toward the center of the forest'
+                elif change == 'uncertain':
+                    attempt['pending'] = {'stage': 'tree_encounter', 'options': []}
+                elif change == 'no_tree_ending':
+                    attempt.pop('tree_ending_verified')
+                elif change == 'cooldown_only':
+                    context = 'already_cooling_on_login'
+                self.cool(context=context)
+                self.assertNotIn('checklist_completed', self.record)
+
+    def test_spicy_tree_ending_is_eligible(self):
+        attempt = record_attempt(self.record)
+        attempt['accepted'][-2]['label'] = "Descend quickly in preparation for whatever's coming your way"
+        attempt['accepted'][-1]['label'] = 'Jump now and you can land on its back'
+        self.cool()
+        row = self.record['checklist_completed']['alone/east/smaller']
+        self.assertEqual(row['ending'], 'spicy_tree_red')
+
+    def test_credit_and_cooldown_survive_logout_failure_without_double_credit(self):
+        from unittest.mock import Mock
+
+        self.record['next_run'] = 16000
+        attempt = record_attempt(self.record, ending=False)
+        result = Mock()
+        result.get_attribute.return_value = '/rotunda'
+        page = Mock(url='https://dragonkind.com/play')
+        with patch('dragonbot.__main__.click_transition'), \
+             patch('dragonbot.__main__.logout_from_profile', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                finish_story_result(page, self.route, self.state, self.account, result)
+        self.state = load_state(self.path)
+        self.cool(context='already_cooling_on_login')
+        saved = load_state(self.path)['accounts'][self.account]
+        self.assertEqual(saved['next_run'], 16000)
+        self.assertEqual(list(saved['checklist_completed']), ['alone/east/smaller'])
+        row = saved['checklist_completed']['alone/east/smaller']
+        self.assertEqual(row['attempt_id'], attempt['id'])
+        self.assertEqual(row['cooldown_confirmation']['scheduled_next_run'], 16000)
+        self.assertNotIn('checklist_attempt', saved)
+
+    def test_ambiguous_and_unrecognized_choices_fail_closed(self):
+        plan = ('two-leave', 'east', 'bigger')
+        for stage, labels in (
+            ('departure', ['Leave them', 'Leave them to die']),
+            ('direction', ['Head east with your squadmates', 'Head west toward the scent']),
+            ('cadet', ['Ignore Dagger', 'Ignore the dagger']),
+            ('cadet', ['Charge the bigger cadet anyway', 'Engage the smaller cadet']),
+            ('tree', ['Continue to the valley center']),
+        ):
+            with self.subTest(stage=stage), self.assertRaises(StoryPositionError):
+                select_stage(stage, plan, labels)
