@@ -331,7 +331,7 @@ class BrowserFlow(unittest.TestCase):
                                   resume_scene=0, transparent_future=False, delayed_shadow=False, unknown_resume=False,
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
-                                  notification_bodies=None, prior_record=None, departure=False):
+                                  notification_bodies=None, prior_record=None, departure=False, orange=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -339,6 +339,8 @@ class BrowserFlow(unittest.TestCase):
         rows = [alternatives[0]['prefix'] + ' the recorded continuation'
                 if isinstance(alternatives[0], dict) else alternatives[0] for alternatives in FIXTURE_STEPS[2:]]
         rows[4] = 'Lower your eyes in respect' if red else 'Lower your eyes and turn to face it'
+        if orange:
+            rows[4] = 'Lower your eyes in respect and retreat'
         rows[16] = 'Climb down slowly to pursue the sound'
         rows[19] = 'Lower your eyes but keep your body neutral, letting them decide'
         if departure:
@@ -372,6 +374,9 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
+                    if(label==='Lower your eyes in respect and retreat') options=[
+                        'Duck behind a boulder', label, 'Approach with confidence'];
+
                     if(label==='Lower your eyes and turn to face it' && !RED_DRAGON) options=['Run and hope it didn’t see you', 'Lower your eyes and hold still', label];
                     if(label.startsWith('Climb down slowly to pursue') && (SHADOW || EXTRA_OPTION!==null)) options.push(EXTRA_OPTION || 'Follow the shadow');
                     if(STAGGERED_VALLEY && scene===2) options=['Enter the valley with two of your squadmates', 'Enter the valley with three of your squadmates', label];
@@ -728,6 +733,22 @@ class BrowserFlow(unittest.TestCase):
     def test_recorded_ending_accepts_changing_death_prose_and_requires_cooldown(self):
         state, _, _, _ = self.exercise_latest_recording(known_narrative=True)
         self.assertEqual(state['accounts'][ROUTE['accounts'][0]]['status'], 'cooldown')
+
+    def test_orange_sighting_resumes_with_the_pdf_retreat_choice(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        prior_record = {}
+        attempt = start_attempt(prior_record)
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        accept_choice(attempt, 'direction', 'Head east toward the roar')
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record, orange=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(selected[:2], ['Lower your eyes in respect and retreat', 'Head deeper into the forest'])
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        row = record['checklist_completed']['alone/east/smaller']
+        self.assertEqual(row['attempt_id'], attempt['id'])
+        self.assertEqual(emails, 0)
 
     def test_resumed_brown_story_selects_face_it_when_hold_still_is_also_present(self):
         state, _, selected, _ = self.exercise_latest_recording(resumed=True, resume_scene=4)

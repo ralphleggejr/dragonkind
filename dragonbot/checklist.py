@@ -29,12 +29,13 @@ CHOICES = {
         'two-east': ('Head east with your squadmates',),
         'two-west': ('Head west with your squadmates',),
     },
-    # Each entry is a survival response documented for a first sighting.
-    # The recorded face-it response takes precedence on the brown scene.
+    # First-sighting responses follow the PDF's encounter pool. Match the
+    # choices shown on the scene, since a route can draw different dragons.
     'sighting': (
         ('Lower your eyes and turn to face it',),
         ('Lower your eyes in respect', 'Lower eyes in respect'),
-        ('Lower your eyes and retreat', 'Lower eyes and retreat'),
+        # Orange A/B/C: the live Orange A label spells out "in respect."
+        ('Lower your eyes in respect and retreat', 'Lower your eyes and retreat', 'Lower eyes and retreat'),
         ('Lower your eyes and hold your ground', 'Lower eyes & hold ground'),
         ('Lower your eyes and hold your position', 'Lower eyes & hold position'),
         ('Jump behind the boulder',),
