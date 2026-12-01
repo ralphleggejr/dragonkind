@@ -14,8 +14,7 @@ def example_label(stage, route):
     options = alternatives(stage, route)
     if stage in ('sighting', 'bullies', 'fork', 'post_tree', 'tree_encounter'):
         options = options[0]
-    label = options[0]
-    return label['prefix'] + ' the green' if isinstance(label, dict) else label
+    return options[0]
 
 
 def record_attempt(record, ending=True):
@@ -64,6 +63,38 @@ class Checklist(unittest.TestCase):
             with self.subTest(stage=stage, label=label):
                 self.assertEqual(select_stage(stage, plan, ['Other choice', label]), 1)
 
+    def test_recognizes_complete_paraphrased_actions(self):
+        for stage, plan, label in (
+            ('company', ROUTES[0], 'Start Threshing on your own'),
+            ('company', ('two', 'east', 'smaller'), 'Start Threshing with both squadmates'),
+            ('departure', ('two-leave', 'east', 'smaller'), 'Leave both squadmates behind and press on alone'),
+            ('direction', ('two', 'west', 'smaller'), 'Travel west alongside both squadmates'),
+            ('direction', ROUTES[0], 'Follow the roar east'),
+            ('sighting', ROUTES[0], 'Avert your gaze and respectfully back away'),
+            ('scream', ROUTES[0], 'Follow the sound of the scream'),
+            ('help', ROUTES[0], 'Go to the aid of your squadmate'),
+            ('assess', ROUTES[0], 'Take a moment to size up the scene before acting'),
+            ('cadet', ROUTES[1], 'Your squadmate is at risk, so rush the larger opponent despite the dagger'),
+            ('bullies', ROUTES[0], 'Let your squadmate get revenge'),
+            ('fork', ROUTES[0], 'Continue further into the woods'),
+            ('tree', ROUTES[0], 'Climb up the tallest tree to get a better view'),
+            ('post_tree', ROUTES[0], 'Descend the tree slowly toward the green dragon'),
+            ('tree_encounter', ROUTES[0], 'Lower your gaze and remain neutral'),
+        ):
+            with self.subTest(stage=stage, label=label):
+                self.assertEqual(select_stage(stage, plan, ['Other choice', label]), 1)
+
+    def test_bigger_cadet_paraphrases_cannot_bypass_assessment_or_mix_targets(self):
+        bigger = 'Your squadmate is at risk, so rush the larger opponent despite the dagger'
+        for stage, labels in (
+            ('assess', [bigger]),
+            ('cadet', ['Your squadmate is at risk, so do not rush the larger cadet']),
+            ('cadet', ['Charge the bigger cadet or engage the smaller cadet']),
+            ('cadet', [bigger, 'Engage the bigger cadet']),
+        ):
+            with self.subTest(stage=stage, labels=labels), self.assertRaises(StoryPositionError):
+                select_stage(stage, ROUTES[1], labels)
+
     def test_near_matches_cannot_reverse_or_ambiguate_the_choice(self):
         for stage, labels in (
             ('company', ['Enter with two squadmates']),
@@ -75,6 +106,9 @@ class Checklist(unittest.TestCase):
             ('cadet', ['Engage the smaller cadet', 'Take on the little cadet']),
             ('tree', ['Climb the tallest tree or go to the valley']),
             ('post_tree', ['Climb down slowly to pursue the shadow']),
+            ('post_tree', ['Climb down slowly to pursue the orange dragon']),
+            ('post_tree', ['Climb down slowly to pursue the green or head to the valley']),
+            ('tree_encounter', ['Lower your eyes but keep your gaze on the blue']),
         ):
             with self.subTest(stage=stage, labels=labels), self.assertRaises(StoryPositionError):
                 select_stage(stage, ROUTES[0], labels)

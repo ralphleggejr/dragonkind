@@ -18,8 +18,8 @@ FIXTURE_STEPS = [
     ['Engage the smaller cadet'], ['Continue'],
     ["Allow your squadmate to exact their own revenge"], ['Walk farther into the forest'],
     ['Continue'], ['Find the tallest tree and climb for a better view'], ['Continue'],
-    [{'prefix': 'Climb down slowly to pursue'}], ['Continue'], ['Continue'],
-    [{'prefix': 'Lower your eyes but keep your'}],
+    ['Climb down slowly to pursue the green'], ['Continue'], ['Continue'],
+    ['Lower your eyes but keep your body neutral, letting them decide'],
 ]
 FIXTURE_TREE = 18
 LIVE_BIGGER_CADET = 'DAGGERS OR NOT, YOUR SQUADMATE IS IN DANGER, SO YOU CHARGE THE BIGGER CADET'
@@ -49,8 +49,7 @@ class BrowserFlow(unittest.TestCase):
         cls.observation_patch.stop()
 
     def exercise(self, shadow=False, mail_failure=False, mismatch=False, auto_submit=False, forms=False, logout_flow=False, shadow_position=2, red_dragon=False, result_flow=False):
-        rows = [[options[0]['prefix'] + ' the recorded continuation' if isinstance(options[0], dict)
-                 else options[0], 'Other choice'] for options in FIXTURE_STEPS]
+        rows = [[options[0], 'Other choice'] for options in FIXTURE_STEPS]
         if red_dragon:
             rows[6] = ['Run away', 'Attack', 'Lower your eyes in respect']
         if forms:
@@ -333,17 +332,18 @@ class BrowserFlow(unittest.TestCase):
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
-                                  bigger=False):
+                                  bigger=False, paraphrase=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
         context.expose_function('captureChoice', lambda text: selected.append(text))
-        rows = [alternatives[0]['prefix'] + ' the recorded continuation'
-                if isinstance(alternatives[0], dict) else alternatives[0] for alternatives in FIXTURE_STEPS[2:]]
+        rows = [alternatives[0] for alternatives in FIXTURE_STEPS[2:]]
         rows[4] = 'Lower your eyes in respect' if red else 'Lower your eyes and turn to face it'
         if orange:
-            rows[4] = 'Lower your eyes in respect and retreat'
-        rows[16] = 'Climb down slowly to pursue the sound'
+            rows[4] = ('Avert your gaze and respectfully back away' if paraphrase
+                       else 'Lower your eyes in respect and retreat')
+        rows[16] = ('Descend the tree slowly toward the green dragon' if paraphrase
+                    else 'Climb down slowly to pursue the sound')
         rows[19] = 'Lower your eyes but keep your body neutral, letting them decide'
         if departure:
             rows[2] = 'Enter with two of your squadmates'
@@ -351,7 +351,11 @@ class BrowserFlow(unittest.TestCase):
             rows[4] = 'Head west toward the scent'
             rows[10] = 'Ignore the dagger'
         if bigger:
-            rows[10 if departure else 9] = LIVE_BIGGER_CADET
+            rows[10 if departure else 9] = (
+                'Your squadmate needs help, so rush the larger cadet despite the dagger'
+                if paraphrase else LIVE_BIGGER_CADET)
+        if paraphrase:
+            rows[9 if departure else 8] = 'Take a moment to size up the scene before acting'
         if unknown_resume:
             rows[resume_scene] = 'Unrecorded detour'
         entry = 'Continue your story' if resumed else 'Brave Threshing'
@@ -361,6 +365,7 @@ class BrowserFlow(unittest.TestCase):
             form#choices:not(:has(:checked)) + button[data-choices-submit] {display:none}
             </style></head><body><script>
             const rows=ROWS; let scene=START_SCENE; const endingPages=ENDING;
+            const postTreeScene=POST_TREE_SCENE;
             function appendFuture() {
                 if(TRANSPARENT_FUTURE) document.body.insertAdjacentHTML('beforeend', '<div style="opacity:0"><label for="choice-future-a">Help your squadmate</label><label for="choice-future-b">Investigate the scream</label></div>');
             }
@@ -378,12 +383,14 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
-                    if(label.startsWith('DAGGERS OR NOT')) options=['ENGAGE THE SMALLER CADET', label];
-                    if(label==='Lower your eyes in respect and retreat') options=[
+                    if(label.startsWith('DAGGERS OR NOT') || label.startsWith('Your squadmate needs help')) {
+                        options=['ENGAGE THE SMALLER CADET', label];
+                    }
+                    if(label==='Lower your eyes in respect and retreat' || label.startsWith('Avert your gaze')) options=[
                         'Duck behind a boulder', label, 'Approach with confidence'];
 
                     if(label==='Lower your eyes and turn to face it' && !RED_DRAGON) options=['Run and hope it didn’t see you', 'Lower your eyes and hold still', label];
-                    if(label.startsWith('Climb down slowly to pursue') && (SHADOW || EXTRA_OPTION!==null)) options.push(EXTRA_OPTION || 'Follow the shadow');
+                    if(scene===postTreeScene && (SHADOW || EXTRA_OPTION!==null)) options.push(EXTRA_OPTION || 'Follow the shadow');
                     if(STAGGERED_VALLEY && scene===2) options=['Enter the valley with two of your squadmates', 'Enter the valley with three of your squadmates', label];
                     document.body.innerHTML=`<p>Scene ${scene}</p><form id="choices" onsubmit="event.preventDefault();const input=this.querySelector(':checked');if(input){captureChoice(this.querySelector('label[for='+input.id+']').textContent);next()}">`+
                       options.map((text,i)=>`<div class="choice ${STAGGERED_VALLEY && scene===2 && i>0 ? 'late-option' : ''}" style="animation-delay:${i*.15}s"><input hidden type="radio" required name="choice" id="choice-${i}" value="${i}"><label for="choice-${i}">${text}</label></div>`).join('')+
@@ -405,7 +412,7 @@ class BrowserFlow(unittest.TestCase):
                 appendFuture();
             }
             function next(){scene++;draw()} draw();
-            </script></body></html>'''.replace('ROWS', json.dumps(rows)).replace('ENDING', str(ending_pages)).replace('EXTRA_OPTION', json.dumps(extra_option)).replace('HIDDEN_EXTRA', json.dumps(hidden_extra)).replace('DELAYED_SHADOW', json.dumps(delayed_shadow)).replace('HIDDEN_SHADOW', json.dumps(hidden_shadow)).replace('SHADOW', json.dumps(shadow_option)).replace('KNOWN_NARRATIVE', json.dumps(known_narrative)).replace('START_SCENE', str(resume_scene)).replace('TRANSPARENT_FUTURE', json.dumps(transparent_future)).replace('STAGGERED_VALLEY', json.dumps(staggered_valley)).replace('NEVER_REVEAL_VALLEY', json.dumps(never_reveal_valley)).replace('RED_DRAGON', json.dumps(red))
+            </script></body></html>'''.replace('ROWS', json.dumps(rows)).replace('ENDING', str(ending_pages)).replace('POST_TREE_SCENE', str(17 if departure else 16)).replace('EXTRA_OPTION', json.dumps(extra_option)).replace('HIDDEN_EXTRA', json.dumps(hidden_extra)).replace('DELAYED_SHADOW', json.dumps(delayed_shadow)).replace('HIDDEN_SHADOW', json.dumps(hidden_shadow)).replace('SHADOW', json.dumps(shadow_option)).replace('KNOWN_NARRATIVE', json.dumps(known_narrative)).replace('START_SCENE', str(resume_scene)).replace('TRANSPARENT_FUTURE', json.dumps(transparent_future)).replace('STAGGERED_VALLEY', json.dumps(staggered_valley)).replace('NEVER_REVEAL_VALLEY', json.dumps(never_reveal_valley)).replace('RED_DRAGON', json.dumps(red))
         if role_only_continue:
             play_html = play_html.replace('data-page-next', '')
         def site(route):
@@ -505,6 +512,18 @@ class BrowserFlow(unittest.TestCase):
         credit = record['checklist_completed']['alone/east/bigger']
         self.assertEqual(credit['attempt_id'], attempt['id'])
         self.assertEqual(credit['accepted'][7]['label'], LIVE_BIGGER_CADET)
+        self.assertEqual(emails, 0)
+
+    def test_paraphrased_screenshot_actions_complete_the_bigger_route(self):
+        prior_record = {'checklist_completed': {'alone/east/smaller': {}}}
+        state, _, selected, emails = self.exercise_latest_recording(
+            prior_record=prior_record, orange=True, bigger=True, paraphrase=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertIn('Avert your gaze and respectfully back away', selected)
+        self.assertLess(selected.index('Take a moment to size up the scene before acting'),
+                        selected.index('Your squadmate needs help, so rush the larger cadet despite the dagger'))
+        self.assertIn('alone/east/bigger', record['checklist_completed'])
         self.assertEqual(emails, 0)
 
     def test_resumed_bigger_cadet_charge_requires_assessment_evidence(self):
@@ -607,7 +626,7 @@ class BrowserFlow(unittest.TestCase):
         notifications = []
         state, _, selected, emails = self.exercise_latest_recording(
             resumed=True, resume_scene=16, extra_option='Follow the mysterious shape', hidden_extra=True,
-            notification_bodies=notifications)
+            notification_bodies=notifications, paraphrase=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
         self.assertEqual(record['pause_scope'], 'account')

@@ -10,8 +10,8 @@ COMPANIES = ('alone', 'one', 'two', 'one-leave', 'two-leave')
 ROUTES = tuple(product(COMPANIES, ('east', 'west'), ('smaller', 'bigger')))
 ENTRY = ('Brave Threshing', 'Continue your story')
 
-# Exact labels from the Mac recordings, the Threshing diagram and the
-# public walkthrough. The two recorded prefixes retain their original matching.
+# Reference choices from the Mac recordings, the Threshing diagram and the
+# public walkthrough. Paraphrases are compared by action below.
 CHOICES = {
     'company': {
         'alone': ('Enter the valley alone', 'Alone'),
@@ -67,67 +67,97 @@ CHOICES = {
     ),
     'tree': ('Find the tallest tree and climb for a better view', 'Climb the tallest tree'),
     'post_tree': (
-        ({'prefix': 'Climb down slowly to pursue'}, 'Descend tree slowly'),
+        ('Climb down slowly to pursue the green', 'Climb down slowly to pursue the sound', 'Descend tree slowly'),
         ("Descend quickly in preparation for whatever's coming your way", 'Descend tree quickly'),
     ),
     'tree_encounter': (
-        ({'prefix': 'Lower your eyes but keep your'}, 'Stay neutral'),
+        ('Lower your eyes but keep your body neutral, letting them decide', 'Stay neutral'),
         ('Jump now, and you can land on its back', 'Jump now and you can land on its back',
          'Jump on its back'),
     ),
 }
 
 
-# Compare the whole action after folding common wording variants. Direction,
-# companion count, target and negation remain part of the comparison.
+# Fold simple phrasing first, then recognize complete directives. A match can
+# allow narration and synonyms while keeping the action, target and route distinct.
 WORDING = tuple((re.compile(pattern), replacement) for pattern, replacement in (
     (r"\b(?:a single|a lone)\b", 'one'),
     (r"\bsquad[- ]mate(s?)\b", r'squadmate\1'),
-    (r"^enter (?:the valley )?with (one|two) (?:of (?:your )?)?(?:your )?squadmates?$",
-     r'enter with \1 squadmate'),
-    (r"\b(?:head|go|walk)\s+(?=east\b|west\b)", ''),
+    (r"\bboth squadmates\b", 'two squadmates'),
     (r"\btowards\b", 'toward'),
-    (r"\b(?:larger|bigger)\b", 'bigger'),
-    (r"\b(?:smaller|little) cadet\b", 'smaller cadet'),
+    (r"\b(?:larger|bigger) (?:cadet|bully|opponent)\b", 'bigger cadet'),
+    (r"\b(?:smaller|little) (?:cadet|bully|opponent)\b", 'smaller cadet'),
     (r"\b(?:take on|engage)\b", 'engage'),
     (r"\b(?:check on|investigate)\b", 'investigate'),
-    (r"^pause (?:to |and )?assess$", 'assess situation'),
-    (r"^pause (?:to |and )?assess (?=(?:the )?situation\b)", 'assess '),
-    (r"^assess (?:the )?situation even though it may risk your squadmate's life$", 'assess situation'),
-    (r"^lower (?:your )?eyes in respect and retreat$", 'lower eyes and retreat'),
-    (r"^leave (?:your )?(squadmates?) and (?:go|continue) alone$", r'leave \1'),
-    (r"^climb down (?:the tree )?slowly (?:to |and )?pursue\b", 'climb down slowly to pursue'),
-    (r"^wait and pursue (?:the )?green$", 'climb down slowly to pursue green'),
-    (r"^(?:find (?:the )?tallest tree and climb|climb (?:the )?tallest tree) for (?:a )?better view$",
-     'climb tallest tree'),
-    (r"^(?:allow|let) (?:your )?squadmate (?:to )?(?:exact|take) (?:their (?:own )?)?revenge$",
-     "squadmate's revenge"),
 ))
 FILLER_WORDS = {'a', 'an', 'the', 'your'}
+ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
+    (r"(?:enter|go into|head into|start(?: in)?)(?: valley| threshing)? (?:alone|on own)", 'enter valley alone'),
+    (r"(?:enter|go into|head into|start(?: in)?)(?: valley| threshing)? with (one|two) (?:of )?squadmates?",
+     r'enter with \1 squadmate'),
+    (r"leave (?:one )?squadmate", 'leave squadmate'),
+    (r"leave (?:two )?squadmates", 'leave squadmates'),
+    (r"(?:leave|part ways with) (?:one )?squadmate(?: behind)? and (?:go|continue|press on) alone",
+     'leave squadmate'),
+    (r"(?:leave|part ways with) (?:two )?squadmates(?: behind)? and (?:go|continue|press on) alone",
+     'leave squadmates'),
+
+    (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:one )?squadmate",
+     r'\1 with squadmate'),
+    (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:two )?squadmates",
+     r'\1 with squadmates'),
+    (r"(?:(?:head|go|walk|travel|set out) )?east(?: toward| following) roar|follow roar east", 'east toward roar'),
+    (r"(?:(?:head|go|walk|travel|set out) )?west(?: toward| following) (?:scent|smell)|follow (?:scent|smell) west", 'west toward scent'),
+
+    # Bare "back away" also appears as a different response on a green scene.
+    (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: in respect| respectfully)? and (?:respectfully )?(?:retreat|withdraw)",
+     'lower eyes and retreat'),
+    (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: (?:in respect|respectfully) and (?:back away|step back)"
+     r"| and respectfully (?:back away|step back))", 'lower eyes and retreat'),
+    (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold|stand) ground", 'lower eyes and hold ground'),
+    (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold position|stay where you are)", 'lower eyes and hold position'),
+    (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold still|stay still|stay motionless)", 'lower eyes and hold still'),
+    (r"(?:lower eyes|lower gaze|avert gaze) (?:in respect|respectfully)", 'lower eyes in respect'),
+    (r"(?:head|go|venture|continue) deeper into (?:forest|woods)", 'head deeper into forest'),
+    (r"investigate (?:sound of )?scream|follow (?:sound of )?scream", 'investigate scream'),
+    (r"(?:help|aid|go to aid of) squadmate", 'help squadmate'),
+    (r"(?:pause|stop)(?: briefly)? (?:to |and )?assess", 'assess situation'),
+    (r"(?:(?:pause|stop|take (?:moment|second))(?: briefly)? (?:to |and )?)?"
+     r"(?:assess|evaluate|size up) (?:situation|scene)(?: before (?:acting|you act|making move)"
+     r"| even though it may risk squadmate's life)?", 'assess situation'),
+    (r"(?:(?:daggers? or not )?squadmate (?:is in danger|is at risk|needs (?:help|you)) so )?"
+     r"(?:you )?(?:charge(?: at)?|rush|attack|engage) bigger cadet(?: despite (?:daggers?|risk))?",
+     'engage bigger cadet'),
+    (r"(?:allow|let) squadmate (?:to )?(?:exact|take|get) (?:their (?:own )?)?revenge", "squadmate's revenge"),
+    (r"leave bullies (?:to|for) dragons", 'dragons will sort it'),
+    (r"(?:walk|go|continue) (?:farther|further) into (?:forest|woods)", 'walk farther into forest'),
+    (r"(?:find tallest tree and climb(?: it)?|climb(?: up)? tallest tree)"
+     r"(?: (?:for|to get) better view)?", 'climb tallest tree'),
+
+    (r"(?:(?:climb down|descend)(?: tree)? slowly (?:to |and )?"
+     r"(?:pursue|follow|go after)|(?:climb down|descend)(?: tree)? slowly (?:toward|after)"
+     r"|wait and pursue) green(?: dragon)?", 'descend tree slowly'),
+    (r"(?:lower eyes|lower gaze|look down) (?:but|and) "
+     r"(?:keep (?:body|stance) neutral|remain neutral|stay neutral)(?: letting them decide)?", 'stay neutral'),
+))
 
 
 def choice_wording(label):
     text = normalized(label).replace('&', ' and ')
-    # Preserve words and clause order. Punctuation alone does not change a match.
-    text = re.sub(r"[^\w'\s-]", ' ', text)
-    text = ' '.join(text.split())
+    text = ' '.join(re.sub(r"[^\w'\s-]", ' ', text).split())
     for pattern, replacement in WORDING:
         text = pattern.sub(replacement, text)
-    return ' '.join(word for word in text.split() if word not in FILLER_WORDS)
+    words = ' '.join(word for word in text.split() if word not in FILLER_WORDS)
+    for pattern, action in ACTION_WORDING:
+        match = pattern.fullmatch(words)
+        if match:
+            return match.expand(action)
+    return words
 
 
 def story_matches(labels, alternatives):
-    expected = {choice_wording(option) for option in alternatives if isinstance(option, str)}
-    prefixes = tuple(choice_wording(option['prefix']) + ' ' for option in alternatives
-                     if isinstance(option, dict))
-    matches = []
-    for index, label in enumerate(labels):
-        wording = choice_wording(label)
-        # Prefixes are used only for the existing recorded tree actions.
-        if wording in expected or (wording.startswith(prefixes) and
-                not re.search(r"\b(?:not|never|don't|instead|shadow)\b", wording)):
-            matches.append(index)
-    return matches
+    expected = {choice_wording(option) for option in alternatives}
+    return [index for index, label in enumerate(labels) if choice_wording(label) in expected]
 
 
 def route_key(route):
