@@ -182,6 +182,31 @@ class ScreenshotTiming(unittest.TestCase):
         self.assertEqual(len(expected), 2)
         self.assertTrue(self.state['accounts']['a']['tree_checkpoint_observation']['completed'])
 
+    def test_history_captures_an_option_that_changes_during_observation(self):
+        self.page.evaluate("""() => {
+            const second = document.querySelector('label[for=choice-1]');
+            second.control.remove();
+            second.remove();
+        }""")
+        # Start the changes when the initial snapshot has been passed to the
+        # history callback, so the first check reliably sees a one-option group.
+        menus = []
+
+        def record_options(options):
+            if not menus:
+                self.page.evaluate("""() => {
+                    setTimeout(() => document.querySelector('#choices').insertAdjacentHTML('beforeend',
+                        '<input hidden type=radio name=choice id=choice-1><label for=choice-1>Brief choice</label>'), 100);
+                    setTimeout(() => document.querySelector('label[for=choice-1]').textContent='Final choice', 500);
+                }""")
+            menus.append([option['text'] for option in options])
+
+        with patch('dragonbot.__main__.TREE_OBSERVATION_SECONDS', 0.85):
+            check_tree_checkpoint(self.page, self.state, 'a', 'initial', record_options=record_options)
+        self.assertIn(['Climb down slowly to pursue the green', 'Brief choice'], menus)
+        self.assertIn(['Climb down slowly to pursue the green', 'Final choice'], menus)
+        self.assertTrue(self.state['accounts']['a']['tree_checkpoint_observation']['completed'])
+
     def test_error_png_masks_code_password_and_text_fields(self):
         self.page.set_content(
             '<input id="code" value="SECRET-CODE"><input type="password" value="SECRETPASSWORD">'

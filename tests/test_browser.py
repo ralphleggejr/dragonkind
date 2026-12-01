@@ -332,7 +332,7 @@ class BrowserFlow(unittest.TestCase):
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
-                                  bigger=False, paraphrase=False):
+                                  bigger=False, paraphrase=False, observed_scenes=None):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -453,6 +453,9 @@ class BrowserFlow(unittest.TestCase):
                  patch('dragonbot.__main__.notify') as notify, patch('dragonbot.__main__.save_failure_screenshot', return_value=None):
                 play(wrapped, ROUTE, state, account)
                 saved = json.loads((Path(directory) / 'state.json').read_text())
+                if observed_scenes is not None:
+                    history = json.loads((Path(directory) / 'story-options.json').read_text())
+                    observed_scenes.extend(history['scenes'])
                 if notification_bodies is not None:
                     notification_bodies.extend(call.args[1] for call in notify.call_args_list)
         return saved, requests, selected, notify.call_count
@@ -623,10 +626,10 @@ class BrowserFlow(unittest.TestCase):
             self.assertIn(option['text'], record['notification_details'])
 
     def test_resumed_tree_counts_a_never_visible_third_option(self):
-        notifications = []
+        notifications, scenes = [], []
         state, _, selected, emails = self.exercise_latest_recording(
             resumed=True, resume_scene=16, extra_option='Follow the mysterious shape', hidden_extra=True,
-            notification_bodies=notifications, paraphrase=True)
+            notification_bodies=notifications, paraphrase=True, observed_scenes=scenes)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'paused')
         self.assertEqual(record['pause_scope'], 'account')
@@ -873,12 +876,20 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(options['Enter the valley alone']['visibility'], 'hidden')
 
     def test_unknown_resumed_choice_saves_actual_options_and_controlled_reason(self):
-        state, _, selected, _ = self.exercise_latest_recording(resumed=True, resume_scene=4, unknown_resume=True)
+        scenes = []
+        state, _, selected, _ = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, unknown_resume=True, observed_scenes=scenes)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'retry_wait')
         self.assertIn('Cannot uniquely identify the resumed story choice', record['reason'])
         self.assertIn('Unrecorded detour', [row['text'] for row in record['story_diagnostic']['controls']])
         self.assertEqual(selected, [])
+        self.assertEqual(len(scenes), 1)
+        self.assertIsNone(scenes[0]['stage'])
+        self.assertEqual(scenes[0]['options'], [
+            {'text': 'Unrecorded detour', 'visible': True},
+            {'text': 'Another choice', 'visible': True},
+        ])
 
     def test_story_diagnostic_excludes_input_values_and_link_tokens(self):
         context = self.browser.new_context()

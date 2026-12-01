@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 from .core import load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, resume_story_failures, StoryPositionError
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
+from .story_options import StoryOptionHistory
 from .checklist import (CHOICES, ENTRY, accept_choice, award_completion, fingerprint,
     next_route, route_key, select_stage, stages, start_attempt, story_matches)
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
@@ -20,7 +21,7 @@ from .checkpoint_images import (ScreenshotEvidenceError, image_root,
 STATE = Path('data/state.json')
 TREE_REPORT_TO = 'rljr.code@gmail.com'
 MAIL_RETRY_SECONDS = 300
-TREE_OBSERVATION_SECONDS = 120
+TREE_OBSERVATION_SECONDS = 60
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
             'SIGN_OUT_SELECTOR', 'MFA_ORIGINAL_SENDER', 'COOLDOWN_SELECTOR']
@@ -246,8 +247,8 @@ def checkpoint_snapshot(page, group):
             'all_visible': all_visible, 'animations_complete': True}
 
 
-def observe_tree_options(page, group, state, account, snapshot, inspect):
-    """Watch the live option list for a full two minutes before allowing a choice."""
+def observe_tree_options(page, group, state, account, snapshot, inspect, record_options):
+    """Watch the live option list for the full observation window."""
     record = state['accounts'][account]
     observation = {'started_at': datetime.now().astimezone().isoformat(),
                    'required_seconds': TREE_OBSERVATION_SECONDS, 'elapsed_seconds': 0,
@@ -262,7 +263,7 @@ def observe_tree_options(page, group, state, account, snapshot, inspect):
     try:
         # Poll live DOM even when the window is in the background. Hidden options count.
         # The browser clock measures the full interval; a stable pair cannot finish early.
-        result = page.wait_for_function("""({group, selector, fingerprint, started, duration}) => {
+        result = page.wait_for_function("""({group, selector, fingerprint, started, duration, observed}) => {
             const inspect = """ + CHOICE_OPTIONS_JS + """;
             const painted = """ + PAINTED_ELEMENT_JS + """;
             const snapshot = group ? inspect(group) : (() => {
@@ -275,17 +276,24 @@ def observe_tree_options(page, group, state, account, snapshot, inspect):
                 return {options, visible_count: visibleCount, all_visible: allVisible,
                     animations_complete: true, settled: allVisible};
             })();
+            // The polling callback keeps distinct menus while the timer runs.
+            const menu = JSON.stringify(snapshot.options.map(option => [option.text, option.painted]));
+            observed[menu] ??= snapshot.options;
             const found = snapshot.options.map(option => [option.control, option.text]);
             const changed = fingerprint.length === 2 && JSON.stringify(found) !== JSON.stringify(fingerprint);
             if ((group && !group.isConnected) || changed || found.length > 2 ||
                 snapshot.options.some(option => /shadow/i.test(option.text)) ||
-                performance.now() - started >= duration) return snapshot;
+                performance.now() - started >= duration) return {snapshot, observed: Object.values(observed)};
             return false;
         }""", arg={'group': group, 'selector': os.environ['CHOICES_SELECTOR'],
                    'fingerprint': fingerprint, 'started': page.evaluate('performance.now()'),
-                   'duration': TREE_OBSERVATION_SECONDS * 1000},
+                   'duration': TREE_OBSERVATION_SECONDS * 1000, 'observed': {}},
             polling=100, timeout=max(page_timeout_ms(), (TREE_OBSERVATION_SECONDS + 1) * 1000))
-        after = result.json_value()
+        observed = result.json_value()
+        if record_options:
+            for options in observed['observed']:
+                record_options(options)
+        after = observed['snapshot']
         inspect(after, 'after observation')
         if group is not None and not group.evaluate('(element) => element.isConnected'):
             raise TreeCheckpointReview('Tree checkpoint changed during the observation window')
@@ -300,7 +308,7 @@ def observe_tree_options(page, group, state, account, snapshot, inspect):
             result.dispose()
 
 
-def check_tree_checkpoint(page, state, account, stage, expected=None):
+def check_tree_checkpoint(page, state, account, stage, expected=None, record_options=None, initial_snapshot=None):
     record = state['accounts'][account]
     if stage == 'initial':
         record['tree_checkpoint_checks'] = []
@@ -310,6 +318,8 @@ def check_tree_checkpoint(page, state, account, stage, expected=None):
 
     def inspect(snapshot, check_stage):
         options = snapshot['options']
+        if record_options:
+            record_options(options)
         labels = [option['text'] for option in options]
         entry = {'checked_at': datetime.now().astimezone().isoformat(), 'stage': check_stage,
                  'option_count': len(options), 'shadow_found': shadow(labels),
@@ -331,10 +341,10 @@ def check_tree_checkpoint(page, state, account, stage, expected=None):
         return fingerprint
 
     try:
-        snapshot = checkpoint_snapshot(page, group)
+        snapshot = initial_snapshot if initial_snapshot is not None else checkpoint_snapshot(page, group)
         fingerprint = inspect(snapshot, stage)
         if stage == 'initial':
-            snapshot = observe_tree_options(page, group, state, account, snapshot, inspect)
+            snapshot = observe_tree_options(page, group, state, account, snapshot, inspect, record_options)
         elif not record.get('tree_checkpoint_observation', {}).get('completed'):
             raise TreeCheckpointReview('Tree checkpoint observation window has not completed')
         if group is not None and not snapshot['settled']:
@@ -779,6 +789,7 @@ def follow_checklist(page, route, state, account):
     tentative_start = False
     assessment_submitted = False
     onward_count = 0
+    option_history = StoryOptionHistory(STATE.with_name('story-options.json'))
     for _ in range(70):
         wait_story_ready(page, allow_result=True)
         if visible(page, 'DEATH_SELECTOR').count() or (
@@ -836,26 +847,35 @@ def follow_checklist(page, route, state, account):
         try:
             snapshot = checkpoint_snapshot(page, group)
             all_labels = [option['text'] for option in snapshot['options']]
+            pending = attempt.get('pending') if attempt else None
+            if pending and (pending['stage'] != expected_stage or pending['options'] != fingerprint(all_labels)):
+                # A changed scene cannot prove which choice the interrupted submit accepted.
+                record.pop('checklist_attempt', None)
+                save_state(STATE, state)
+                attempt = None
+                index = None
+                expected_stage = None
+            route_name = route_key(plan) if attempt else None
+            checkpoint = (expected_stage == 'post_tree'
+                          or any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
+                          or shadow(all_labels))
+
+            def record_tree_options(options):
+                option_history.record('post_tree', route_name, options)
+
+            if checkpoint:
+                if expected_stage == 'post_tree':
+                    record['step'] = index
+                rows, expected = check_tree_checkpoint(
+                    page, state, account, 'initial', record_options=record_tree_options,
+                    initial_snapshot=snapshot)
+            else:
+                option_history.record(expected_stage, route_name, snapshot['options'])
+                rows = read_story_controls(page)
+                option_history.record(expected_stage, route_name, checkpoint_snapshot(page, group)['options'])
         finally:
             if group is not None:
                 group.dispose()
-        pending = attempt.get('pending') if attempt else None
-        if pending and (pending['stage'] != expected_stage or pending['options'] != fingerprint(all_labels)):
-            # An interrupted submit on a different scene cannot prove which choice the server accepted.
-            record.pop('checklist_attempt', None)
-            save_state(STATE, state)
-            attempt = None
-            index = None
-            expected_stage = None
-        checkpoint = (expected_stage == 'post_tree'
-                      or any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
-                      or shadow(all_labels))
-        if checkpoint:
-            if expected_stage == 'post_tree':
-                record['step'] = index
-            rows, expected = check_tree_checkpoint(page, state, account, 'initial')
-        else:
-            rows = read_story_controls(page)
         action_tag = action_rows[0]['tag']
         rows = [row for row in rows if row['tag'] == action_tag
                 and normalized(row['text']) != 'continue']
@@ -883,7 +903,8 @@ def follow_checklist(page, route, state, account):
                 attempt['pending'] = {'stage': stage, 'options': scene}
                 save_state(STATE, state)
             if checkpoint:
-                check_tree_checkpoint(page, state, account, action, expected=expected)
+                check_tree_checkpoint(page, state, account, action, expected=expected,
+                                      record_options=record_tree_options)
             elif rows[selection]['tag'] == 'LABEL':
                 wait_choice_options(page, target)
             if normalized(target.inner_text()) != normalized(label):
