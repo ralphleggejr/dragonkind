@@ -777,6 +777,7 @@ def follow_checklist(page, route, state, account):
     plan = tuple(attempt['route']) if attempt else next_route(record)
     index = len(attempt['accepted']) if attempt else None
     tentative_start = False
+    assessment_submitted = False
     onward_count = 0
     for _ in range(70):
         wait_story_ready(page, allow_result=True)
@@ -812,6 +813,7 @@ def follow_checklist(page, route, state, account):
                 plan = tuple(attempt['route'])
                 index = 0
                 tentative_start = True
+                assessment_submitted = False
                 save_state(STATE, state)
                 print(f'{account} starting {route_key(plan)}.', flush=True)
             elif label == 'continue your story' and attempt and not (
@@ -865,6 +867,11 @@ def follow_checklist(page, route, state, account):
             raise StoryPositionError('Unexpected choice after the supported tree ending')
         stage = route_stages[index]
         selection = select_stage(stage, plan, labels)
+        if stage == 'cadet' and plan[-1] == 'bigger' and not assessment_submitted:
+            accepted = attempt['accepted'] if attempt else []
+            if not (accepted and accepted[-1]['stage'] == 'assess'
+                    and story_matches([accepted[-1]['label']], CHOICES['assess'])):
+                raise StoryPositionError('The bigger-cadet choice requires an accepted assessment')
         label = labels[selection]
         record['step'] = index
         print(f'Story choice for {account} ({stage}): {label}', flush=True)
@@ -883,6 +890,7 @@ def follow_checklist(page, route, state, account):
                 raise StoryPositionError('The expected choice changed before clicking')
 
         execute_choice(page, target, before_action=before_action)
+        assessment_submitted = stage == 'assess'
         if attempt:
             accept_choice(attempt, stage, label)
             save_state(STATE, state)

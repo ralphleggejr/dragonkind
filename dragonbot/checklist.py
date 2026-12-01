@@ -51,8 +51,9 @@ CHOICES = {
                'Assess the situation'),
     'cadet': {
         'smaller': ('Engage the smaller cadet', 'Engage Smaller Cadet'),
-        # The diagram calls the bigger-target branch after assessment "Ignore Dagger".
-        'bigger': ('Ignore the dagger', 'Engage the bigger cadet'),
+        # The diagram calls this post-assessment choice "Ignore Dagger".
+        'bigger': ('Ignore the dagger', 'Engage the bigger cadet',
+                   'Daggers or not, your squadmate is in danger, so you charge the bigger cadet'),
     },
     'bullies': (
         ("Allow your squadmate to exact their own revenge", "Squadmate's revenge"),

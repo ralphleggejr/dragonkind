@@ -22,6 +22,7 @@ FIXTURE_STEPS = [
     [{'prefix': 'Lower your eyes but keep your'}],
 ]
 FIXTURE_TREE = 18
+LIVE_BIGGER_CADET = 'DAGGERS OR NOT, YOUR SQUADMATE IS IN DANGER, SO YOU CHARGE THE BIGGER CADET'
 
 
 class BrowserFlow(unittest.TestCase):
@@ -331,7 +332,8 @@ class BrowserFlow(unittest.TestCase):
                                   resume_scene=0, transparent_future=False, delayed_shadow=False, unknown_resume=False,
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
-                                  notification_bodies=None, prior_record=None, departure=False, orange=False):
+                                  notification_bodies=None, prior_record=None, departure=False, orange=False,
+                                  bigger=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -348,6 +350,8 @@ class BrowserFlow(unittest.TestCase):
             rows.insert(3, 'Leave your squadmates and continue alone')
             rows[4] = 'Head west toward the scent'
             rows[10] = 'Ignore the dagger'
+        if bigger:
+            rows[10 if departure else 9] = LIVE_BIGGER_CADET
         if unknown_resume:
             rows[resume_scene] = 'Unrecorded detour'
         entry = 'Continue your story' if resumed else 'Brave Threshing'
@@ -374,6 +378,7 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
+                    if(label.startsWith('DAGGERS OR NOT')) options=['ENGAGE THE SMALLER CADET', label];
                     if(label==='Lower your eyes in respect and retreat') options=[
                         'Duck behind a boulder', label, 'Approach with confidence'];
 
@@ -472,16 +477,45 @@ class BrowserFlow(unittest.TestCase):
         prior_record = {'checklist_completed': {
             route_key(plan): {} for plan in ROUTES[:ROUTES.index(target)]}}
         state, _, selected, emails = self.exercise_latest_recording(
-            departure=True, prior_record=prior_record)
+            departure=True, prior_record=prior_record, bigger=True)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'cooldown', record.get('reason'))
         self.assertEqual(selected[:3], [
             'Enter with two of your squadmates', 'Leave your squadmates and continue alone',
             'Head west toward the scent'])
         self.assertLess(selected.index("Pause to assess the situation even though it may risk your squadmate's life"),
-                        selected.index('Ignore the dagger'))
+                        selected.index(LIVE_BIGGER_CADET))
         self.assertIn(route_key(target), record['checklist_completed'])
         self.assertEqual(emails, 0)
+
+    def test_resumed_bigger_cadet_route_accepts_the_live_label_after_assessment(self):
+        from dragonbot.checklist import accept_choice, stages, start_attempt
+
+        prior_record = {'checklist_completed': {'alone/east/smaller': {}}}
+        attempt = start_attempt(prior_record)
+        for stage, choices in zip(stages(attempt['route'])[:7], FIXTURE_STEPS[4:11]):
+            accept_choice(attempt, stage, choices[0])
+        self.assertEqual(attempt['accepted'][-1]['stage'], 'assess')
+
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=9, prior_record=prior_record, bigger=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], LIVE_BIGGER_CADET)
+        credit = record['checklist_completed']['alone/east/bigger']
+        self.assertEqual(credit['attempt_id'], attempt['id'])
+        self.assertEqual(credit['accepted'][7]['label'], LIVE_BIGGER_CADET)
+        self.assertEqual(emails, 0)
+
+    def test_resumed_bigger_cadet_charge_requires_assessment_evidence(self):
+        prior_record = {'checklist_completed': {'alone/east/smaller': {}}}
+        state, _, selected, _ = self.exercise_latest_recording(
+            resumed=True, resume_scene=9, prior_record=prior_record, bigger=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'retry_wait')
+        self.assertIn('requires an accepted assessment', record['reason'])
+        self.assertEqual(selected, [])
+        self.assertNotIn('alone/east/bigger', record['checklist_completed'])
 
     def test_attributable_resumed_story_retains_same_attempt(self):
         from dragonbot.checklist import accept_choice, start_attempt
