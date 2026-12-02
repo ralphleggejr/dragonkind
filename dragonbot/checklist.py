@@ -104,6 +104,11 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
 
     (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:one )?squadmate",
      r'\1 with squadmate'),
+    # The single-companion menu can describe changing the squadmate's plan.
+    (r"(?:convince|persuade) (?:them|squadmate) to (?:head|go|walk|travel) (east|west)(?: instead)?",
+     r'\1 with squadmate'),
+    (r"talk (?:them|squadmate) into (?:heading|going|walking|traveling) (east|west)(?: instead)?",
+     r'\1 with squadmate'),
     (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:two )?squadmates",
      r'\1 with squadmates'),
     (r"(?:(?:head|go|walk|travel|set out) )?east(?: toward| following) roar|follow roar east", 'east toward roar'),

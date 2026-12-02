@@ -84,6 +84,19 @@ class Checklist(unittest.TestCase):
             with self.subTest(stage=stage, label=label):
                 self.assertEqual(select_stage(stage, plan, ['Other choice', label]), 1)
 
+    def test_single_companion_direction_does_not_select_departure(self):
+        east_labels = ('Convince them to head east instead', 'Persuade your squadmate to travel east',
+                       'Talk them into going east instead')
+        for east_label in east_labels:
+            with self.subTest(label=east_label):
+                menu = ['Go west with your squadmate', 'Leave your squadmate', east_label]
+                self.assertEqual(select_stage('direction', ('one', 'east', 'smaller'), menu), 2)
+                self.assertEqual(select_stage('direction', ('one', 'west', 'smaller'), menu), 0)
+                self.assertEqual(select_stage('departure', ('one-leave', 'east', 'smaller'), menu), 1)
+                for company in ('alone', 'two', 'one-leave'):
+                    with self.assertRaises(StoryPositionError):
+                        select_stage('direction', (company, 'east', 'smaller'), menu)
+
     def test_bigger_cadet_paraphrases_cannot_bypass_assessment_or_mix_targets(self):
         bigger = 'Your squadmate is at risk, so rush the larger opponent despite the dagger'
         for stage, labels in (

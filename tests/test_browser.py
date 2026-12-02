@@ -332,7 +332,7 @@ class BrowserFlow(unittest.TestCase):
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
-                                  bigger=False, paraphrase=False, observed_scenes=None):
+                                  bigger=False, paraphrase=False, observed_scenes=None, with_one=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -345,6 +345,8 @@ class BrowserFlow(unittest.TestCase):
         rows[16] = ('Descend the tree slowly toward the green dragon' if paraphrase
                     else 'Climb down slowly to pursue the sound')
         rows[19] = 'Lower your eyes but keep your body neutral, letting them decide'
+        if with_one:
+            rows[2:4] = ['ENTER THE VALLEY WITH ONE OF YOUR SQUADMATES', 'CONVINCE THEM TO HEAD EAST INSTEAD']
         if departure:
             rows[2] = 'Enter with two of your squadmates'
             rows.insert(3, 'Leave your squadmates and continue alone')
@@ -383,6 +385,8 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
+                    if(label==='CONVINCE THEM TO HEAD EAST INSTEAD') options=[
+                        'LEAVE YOUR SQUADMATE', 'GO WEST WITH YOUR SQUADMATE', label];
                     if(label.startsWith('DAGGERS OR NOT') || label.startsWith('Your squadmate needs help')) {
                         options=['ENGAGE THE SMALLER CADET', label];
                     }
@@ -479,6 +483,24 @@ class BrowserFlow(unittest.TestCase):
         self.assertNotIn('last_error_screenshot', state['accounts'][ROUTE['accounts'][0]])
         self.assertIn('alone/east/smaller', state['accounts'][ROUTE['accounts'][0]]['checklist_completed'])
         self.assertTrue(all(check['all_visible'] and check['animations_complete'] for check in checks))
+
+    def test_first_companion_route_resumes_at_the_live_east_choice(self):
+        from dragonbot.checklist import ROUTES, accept_choice, route_key, start_attempt
+
+        prior_record = {'checklist_completed': {route_key(plan): {} for plan in ROUTES[:4]}}
+        attempt = start_attempt(prior_record)
+        accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH ONE OF YOUR SQUADMATES')
+
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=3, prior_record=prior_record, with_one=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], 'CONVINCE THEM TO HEAD EAST INSTEAD')
+        self.assertEqual(list(record['checklist_completed']), [route_key(plan) for plan in ROUTES[:5]])
+        credit = record['checklist_completed']['one/east/smaller']
+        self.assertEqual(credit['attempt_id'], attempt['id'])
+        self.assertEqual(credit['accepted'][1], {'stage': 'direction', 'label': selected[0]})
+        self.assertEqual(emails, 0)
 
     def test_two_companion_departure_uses_solo_direction_before_assessing_bigger_cadet(self):
         from dragonbot.checklist import ROUTES, route_key
