@@ -209,17 +209,38 @@ def select_stage(stage, route, labels):
     return matches[0]
 
 
-def start_attempt(record):
-    route = next_route(record)
-    record['checklist_attempt'] = {
-        'id': uuid4().hex, 'route': list(route), 'accepted': [],
-    }
-    return record['checklist_attempt']
+def start_attempt(record, plan=None, replay_id=None):
+    plan = next_route(record) if plan is None else plan
+    attempt = {'id': uuid4().hex, 'route': list(plan), 'accepted': []}
+    if replay_id is not None:
+        attempt['replay_id'] = replay_id
+    record['checklist_attempt'] = attempt
+    return attempt
 
 
 def accept_choice(attempt, stage, label):
     attempt['accepted'].append({'stage': stage, 'label': label})
     attempt.pop('pending', None)
+
+
+def accepted_progress_matches(route, accepted):
+    if tuple(entry['stage'] for entry in accepted) != stages(route)[:len(accepted)]:
+        return False
+    for entry in accepted:
+        try:
+            select_stage(entry['stage'], route, [entry['label']])
+        except StoryPositionError:
+            return False
+    return True
+
+
+def recorded_tree_ending(accepted):
+    descent, encounter = (entry['label'] for entry in accepted[-2:])
+    for branch, ending in enumerate(('twin_greens', 'spicy_tree_red')):
+        if (story_matches([descent], CHOICES['post_tree'][branch])
+                and story_matches([encounter], CHOICES['tree_encounter'][branch])):
+            return ending
+    return None
 
 
 def award_completion(record, evidence):
@@ -230,19 +251,16 @@ def award_completion(record, evidence):
     if route not in ROUTES:
         return
     accepted = attempt['accepted']
-    if tuple(entry['stage'] for entry in accepted) != stages(route):
+    if len(accepted) != len(stages(route)) or not accepted_progress_matches(route, accepted):
         return
-    for entry in accepted:
-        try:
-            select_stage(entry['stage'], route, [entry['label']])
-        except StoryPositionError:
-            return
-    record.setdefault('checklist_completed', {}).setdefault(route_key(route), {
-        'attempt_id': attempt['id'], 'accepted': accepted,
-        'ending': ('twin_greens' if story_matches([accepted[-1]['label']], CHOICES['tree_encounter'][0])
-                   else 'spicy_tree_red'),
-        'cooldown_confirmation': evidence,
-    })
+    ending = recorded_tree_ending(accepted)
+    if ending is None:
+        return
+    credit = {'attempt_id': attempt['id'], 'accepted': accepted, 'ending': ending,
+              'cooldown_confirmation': evidence}
+    if 'replay_id' in attempt:
+        credit['replay_id'] = attempt['replay_id']
+    record.setdefault('checklist_completed', {}).setdefault(route_key(route), credit)
 
 
 def fingerprint(labels):

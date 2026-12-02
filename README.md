@@ -56,13 +56,17 @@ cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh stop && git pu
 
 The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Docker remains available for Windows.
 
-### Per-account checklist
+### Nine-account verification replay
 
-Each of the nine accounts independently works through 20 rows. The company order is alone, with one squadmate, with two, with one then leave, and with two then leave. For each company, the runner tries east/smaller, east/bigger, west/smaller, then west/bigger. Companion departure happens before the initial east/west choice. The runner uses a documented first-sighting response, investigates the scream, pauses to assess before engaging the target cadet, and takes the tree at the final fork. The second direction and the disposition of the bullies do not define the row.
+The first service start with the nine configured accounts begins a fresh verification replay at row 1, `alone/east/smaller`. The previous credits and unfinished attempts are archived under `checklist_replay.prior_progress` in `data/state.json`. Existing site cooldowns, retries, protected pauses, and the story-choice catalog are retained. Restarting the service again resumes the same replay.
+
+All nine accounts run the same row. The company order is alone, with one squadmate, with two, with one then leave, and with two then leave. For each company, the runner tries east/smaller, east/bigger, west/smaller, then west/bigger. Companion departure happens before the initial east/west choice. The runner investigates the scream, pauses to assess before engaging the target cadet, and takes the tree at the final fork. The second direction and the disposition of the bullies do not define the row. After all nine current-replay runs have verified choices, a tree ending, and site cooldown evidence, it emails a single verification report to `rljr.code@gmail.com`. The next row opens after SMTP accepts the report. Failed attempts remain on their assigned row and failed report deliveries retry from saved state.
+
+The verified replay resumes only a story that the saved replay and choices can attribute to the intended row. If the site still shows “Continue your story” for an earlier or unverified game, finish that game on the site and let the runner check the account again on its retry schedule. The site has no verified abandon control. A resulting cooldown is honored.
 
 The runner prefers the twin-green branch after the tree and accepts a verified ending from the red below the tree as well. It confirms that the story ends and the site displays its cooldown. It saves accepted choices and checklist credit in `data/state.json` before logout, together with the cooldown evidence. Early deaths, unknown or ambiguous labels, and historical center routes earn no credit. A resumed run can earn credit when the saved choices and its current scene establish its progress. If an interrupted submission leaves the accepted choice uncertain, any remaining recognized scenes can be handled without earning credit. A cooldown seen at login by itself never earns credit. Accounts with all 20 rows retain progress and repeat the first route with the same checkpoint safeguards. The community predicts a shadow on the run after the 20th row. That prediction remains unverified.
 
-The checklist defines the route order, and the PDF maps the encounter responses. The runner matches the complete action on the current scene, including paraphrases that preserve direction, companion count, and target. “Avert your gaze and respectfully back away” selects the same orange-dragon response as “Lower your eyes in respect and retreat.” The diagram’s “Ignore Dagger” branch includes wording such as “Your squadmate needs help, so rush the larger cadet,” and the runner requires an accepted assessment before taking it. Live completion of the bigger-cadet route remains unverified. Ambiguous or unrecognized choices are recorded for review and follow the normal retry schedule.
+The checklist defines the route order, and the PDF maps the encounter responses. The runner matches the complete action on the current scene, including paraphrases that preserve direction, companion count, and target. “Avert your gaze and respectfully back away” selects the same orange-dragon response as “Lower your eyes in respect and retreat.” The diagram’s “Ignore Dagger” branch includes wording such as “Your squadmate needs help, so rush the larger cadet,” and the runner requires an accepted assessment before taking it. The solo bigger-cadet routes have completed live. Ambiguous or unrecognized choices are recorded for review and follow the normal retry schedule.
 
 ### Cooldowns, pauses, and notifications
 
@@ -72,7 +76,7 @@ At the post-tree choice, the runner watches the whole active group, including hi
 
 The runner saves a local catalog at `data/story-options.json`. It records the exact choice labels encountered, including unselected, unfamiliar, and hidden options. Each entry includes the recording time, checklist stage and route when known, and which options were visible. A menu already seen on the same stage and route with the same visibility is stored once, even if the site reorders it. The catalog persists across restarts. To share it for a future update on a Mac, run `pbcopy < data/story-options.json` from the checkout.
 
-Errors and tree checkpoint alerts go to `rljr.code@gmail.com`. Successful attempts and rotations are silent. Old queued routine summaries are discarded. Error screenshots mask verification, password, and text-entry fields and are attached when available. Failed deliveries retry from saved state, and repeated identical errors are suppressed until the account succeeds. Keep `data/` private because screenshots and logs contain story details. The scheduler retries pending notifications during cooldowns and protected pauses.
+Row verification reports, errors, and tree checkpoint alerts go to `rljr.code@gmail.com`. Individual successes are silent. Old queued routine summaries are discarded. Error screenshots mask verification, password, and text-entry fields and are attached when available. Failed deliveries retry from saved state, and repeated identical errors are suppressed until the account succeeds. Keep `data/` private because screenshots and logs contain story details. The scheduler retries pending notifications during cooldowns and protected pauses.
 
 ### Docker background mode on Mac or Windows
 
@@ -168,7 +172,7 @@ Required live-site configuration:
 
 Selectors accept Playwright syntax, including CSS and `text=...`. Inspect the actual site in browser developer tools. Do not invent selectors or use a broad `button` selector. A password step, iframe, custom code widget, differently structured story branches, or a logout confirmation may require adapting this prototype after live inspection.
 
-The default code regex matches the supplied “Your confirmation code is …” wording and accepts six letters/digits with an optional middle hyphen (for example, `A1B-2C3`). It avoids treating ordinary six-letter words in the email as codes. Forwarded plain-text Gmail messages are supported; HTML-only forwards are rejected. Start with one account in `route.json` while validating the flow, then restore the other accounts. Use separate folders and no concurrent runners for the same state volume.
+The default code regex matches the supplied “Your confirmation code is …” wording and accepts six letters/digits with an optional middle hyphen (for example, `A1B-2C3`). It avoids treating ordinary six-letter words in the email as codes. Forwarded plain-text Gmail messages are supported; HTML-only forwards are rejected. For an isolated setup test, use one account in `route.json` and a separate data directory before starting the nine-account replay. Use separate folders and no concurrent runners for the same state volume.
 
 ### Email submission
 
@@ -241,7 +245,7 @@ docker compose run --rm dragonbot python -m dragonbot reset --account rljr.code@
 docker compose up
 ```
 
-This keeps any existing cooldown, completed checklist rows, and pending alerts. Other configured accounts with a global-scope pause keep the runner paused until reviewed and reset. Accounts removed from the active `route.json` list retain their records and cooldowns but do not block the selected accounts. Account-only shadow pauses stay account-only. Re-adding an account with an unresolved global pause blocks the runner again. Do not reset merely to retry an unexplained page mismatch. Check pending mail notifications before resetting.
+This keeps any existing cooldown, completed checklist rows, and pending alerts. Other configured accounts with a global-scope pause keep the runner paused until reviewed and reset. An active verification replay requires the same nine configured accounts. Account-only shadow pauses stay account-only. Re-adding an account with an unresolved global pause blocks the runner again. Do not reset merely to retry an unexplained page mismatch. Check pending mail notifications before resetting.
 
 ## Development checks (optional)
 

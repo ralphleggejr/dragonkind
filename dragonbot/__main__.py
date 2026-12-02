@@ -11,8 +11,10 @@ from .core import load_state, save_state, shadow, login_request_summary, refresh
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
 from .story_options import StoryOptionHistory
-from .checklist import (CHOICES, ENTRY, accept_choice, award_completion, fingerprint,
+from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, award_completion, fingerprint,
     next_route, route_key, select_stage, stages, start_attempt, story_matches)
+from .replay import attempt_matches_replay, begin_replay, replay_route
+from .replay_report import finish_verified_row, verified_row_credit
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
 from .checkpoint_images import (ScreenshotEvidenceError, image_root,
@@ -694,8 +696,13 @@ def confirm_account_cooldown(page, route, state, account, context):
     evidence.update(context=context, scheduled_next_run=deadline,
                     death_screen_seen=context != 'already_cooling_on_login' and bool(record.get('death_screen_seen')))
     record.update(status='logging_out', next_run=deadline, cooldown_confirmation=evidence)
-    attempt = record.get('checklist_attempt', {})
-    if context != 'already_cooling_on_login' or attempt.get('ending_transition_confirmed'):
+    attempt = record.get('checklist_attempt')
+    replay = state.get('checklist_replay')
+    attributable = replay is None or attempt_matches_replay(attempt, replay, replay_route(replay))
+    ending_transition = bool(attempt and attempt.get('ending_transition_confirmed'))
+    if ending_transition:
+        evidence['ending_transition_confirmed'] = True
+    if attributable and (context != 'already_cooling_on_login' or ending_transition):
         award_completion(record, evidence)
     else:
         record.pop('checklist_attempt', None)
@@ -784,16 +791,27 @@ def resumed_stage(plan, labels):
 def follow_checklist(page, route, state, account):
     record = state['accounts'][account]
     attempt = record.get('checklist_attempt')
-    plan = tuple(attempt['route']) if attempt else next_route(record)
+    replay = state.get('checklist_replay')
+    if replay:
+        plan = replay_route(replay)
+        if not attempt_matches_replay(attempt, replay, plan) or not (
+                attempt.get('entry_confirmed') or attempt['accepted']):
+            attempt = None
+    else:
+        plan = tuple(attempt['route']) if attempt else next_route(record)
     index = len(attempt['accepted']) if attempt else None
+    foreign_story = 'An earlier or unverified story is still open; finish it on the site before starting the verified route'
     tentative_start = False
     assessment_submitted = False
     onward_count = 0
     option_history = StoryOptionHistory(STATE.with_name('story-options.json'))
     for _ in range(70):
         wait_story_ready(page, allow_result=True)
-        if visible(page, 'DEATH_SELECTOR').count() or (
-                (index is None or index < len(stages(plan))) and finish_known_death_pages(page)):
+        death_visible = visible(page, 'DEATH_SELECTOR').count()
+        if replay and not attempt and death_visible:
+            raise StoryPositionError(foreign_story)
+        if (not replay or attempt) and (death_visible or (
+                (index is None or index < len(stages(plan))) and finish_known_death_pages(page))):
             record['death_screen_seen'] = True
             wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
             finish_story_result(page, route, state, account)
@@ -803,6 +821,8 @@ def follow_checklist(page, route, state, account):
         action_rows = [row for row in rows if row['tag'] == 'LABEL']
         result_rows = [row for row in story_control_snapshot(page, result) if row['painted']]
         if result_rows:
+            if replay and not attempt:
+                raise StoryPositionError(foreign_story)
             if len(result_rows) != 1 or rows:
                 raise StoryPositionError('Story result has ambiguous continuation controls')
             finish_story_result(page, route, state, account, result.nth(result_rows[0]['index']))
@@ -817,11 +837,16 @@ def follow_checklist(page, route, state, account):
             if len(onward) != 1 or onward_count >= max_onward:
                 raise StoryPositionError('Expected one known story continuation')
             label = normalized(onward[0]['text'])
+            if replay and not attempt and label != 'brave threshing':
+                raise StoryPositionError(foreign_story)
             starts_story = (label == 'brave threshing' and onward[0]['tag'] == 'BUTTON'
                             and not tentative_start)
             if starts_story:
-                attempt = start_attempt(record)
-                plan = tuple(attempt['route'])
+                if replay:
+                    attempt = start_attempt(record, plan=plan, replay_id=replay['id'])
+                else:
+                    attempt = start_attempt(record)
+                    plan = tuple(attempt['route'])
                 index = 0
                 tentative_start = True
                 assessment_submitted = False
@@ -849,6 +874,9 @@ def follow_checklist(page, route, state, account):
             all_labels = [option['text'] for option in snapshot['options']]
             pending = attempt.get('pending') if attempt else None
             if pending and (pending['stage'] != expected_stage or pending['options'] != fingerprint(all_labels)):
+                if replay:
+                    option_history.record(expected_stage, route_key(plan), snapshot['options'])
+                    raise StoryPositionError('An interrupted choice could not be verified; finish this story on the site')
                 # A changed scene cannot prove which choice the interrupted submit accepted.
                 record.pop('checklist_attempt', None)
                 save_state(STATE, state)
@@ -881,6 +909,8 @@ def follow_checklist(page, route, state, account):
                 and normalized(row['text']) != 'continue']
         labels = [row['text'] for row in rows]
         scene = fingerprint(labels)
+        if replay and not attempt:
+            raise StoryPositionError(foreign_story)
         if index is None:
             index = resumed_stage(plan, labels)
         if index >= len(route_stages):
@@ -1164,11 +1194,23 @@ def run(headless=True, retry_rejected=False, resume_stories=False):
         return run_scheduler(headless, retry_rejected, resume_stories)
 
 
+def unverified_accounts(state, accounts):
+    replay = state.get('checklist_replay')
+    if replay is None or replay['row'] >= len(ROUTES):
+        return accounts
+    plan = replay_route(replay)
+    return [account for account in accounts
+            if verified_row_credit(state['accounts'].get(account, {}), plan, replay['id']) is None]
+
+
 def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     from playwright.sync_api import sync_playwright
     route = configuration()
     state = load_state(STATE)
     active_accounts = route['accounts']
+    if begin_replay(state, active_accounts):
+        save_state(STATE, state)
+        print('Starting a nine-account verification replay at row 1. Prior progress is archived.', flush=True)
     discard_routine_reports(state)
     prune_checkpoint_images(state, image_root(STATE))
     refresh_global_pause(state, active_accounts)
@@ -1192,6 +1234,14 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     last_schedule = None
     while True:
         retry_pending_notifications(state, active_accounts)
+        finish_verified_row(state, STATE, notify, TREE_REPORT_TO, MAIL_RETRY_SECONDS, time.time())
+        pending_accounts = unverified_accounts(state, active_accounts)
+        replay = state.get('checklist_replay')
+        if replay and not pending_accounts:
+            # The row is complete; the next one waits for successful delivery.
+            retry_at = replay.get('report_retry_at', 0)
+            time.sleep(min(60, max(1, retry_at - time.time())) if retry_at else 60)
+            continue
         if state['global_pause']:
             if not notifications_pending(state, active_accounts):
                 print('Global pause is active. Review the emailed update or saved state.')
@@ -1201,11 +1251,11 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
             continue
         runnable = any(state['accounts'].get(account, {}).get('status') != 'paused'
                        and account_deadline(state['accounts'].get(account, {})) <= time.time()
-                       for account in active_accounts)
+                       for account in pending_accounts)
         if runnable:
             # No browser or Playwright driver is kept alive during the cooldown wait.
             with sync_playwright() as playwright:
-                for account in active_accounts:
+                for account in pending_accounts:
                     record = state['accounts'].get(account, {})
                     if record.get('status') == 'paused' or account_deadline(record) > time.time():
                         continue
@@ -1221,13 +1271,16 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
                         break
         if state['global_pause']:
             continue
-        scheduled = next_attempt(state, active_accounts, time.time())
+        pending_accounts = unverified_accounts(state, active_accounts)
+        if replay and not pending_accounts:
+            continue  # Verify and email this row before scheduling the next one.
+        scheduled = next_attempt(state, pending_accounts, time.time())
         if scheduled is None:
             if notifications_pending(state, active_accounts):
                 print('All accounts are paused; waiting to retry pending emails with browsers closed.', flush=True)
                 time.sleep(60)
                 continue
-            print('All configured accounts are paused; review saved state.', flush=True)
+            print('All remaining accounts are paused; review saved state.', flush=True)
             return
         account, deadline = scheduled
         if scheduled != last_schedule:

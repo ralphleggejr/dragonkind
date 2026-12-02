@@ -332,7 +332,7 @@ class BrowserFlow(unittest.TestCase):
                                   role_only_continue=False, staggered_valley=False, hidden_shadow=False,
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
-                                  bigger=False, paraphrase=False, observed_scenes=None, with_one=False):
+                                  bigger=False, paraphrase=False, observed_scenes=None, with_one=False, replay_row=None):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -443,6 +443,8 @@ class BrowserFlow(unittest.TestCase):
         wrapped = MagicMock()
         wrapped.new_context.return_value = context
         state = {'accounts': {account: prior_record} if prior_record else {}, 'global_pause': False}
+        if replay_row is not None:
+            state['checklist_replay'] = {'id': 'test-replay', 'row': replay_row, 'accounts': ROUTE['accounts']}
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {'LOGIN_FLOW': 'recorded', 'LOGIN_EMAIL_CASE': 'original',
                     'PAGE_LOAD_TIMEOUT_SECONDS': '1', 'MFA_AUTO_SUBMIT': 'true',
@@ -488,11 +490,11 @@ class BrowserFlow(unittest.TestCase):
         from dragonbot.checklist import ROUTES, accept_choice, route_key, start_attempt
 
         prior_record = {'checklist_completed': {route_key(plan): {} for plan in ROUTES[:4]}}
-        attempt = start_attempt(prior_record)
+        attempt = start_attempt(prior_record, replay_id='test-replay')
         accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH ONE OF YOUR SQUADMATES')
 
         state, _, selected, emails = self.exercise_latest_recording(
-            resumed=True, resume_scene=3, prior_record=prior_record, with_one=True)
+            resumed=True, resume_scene=3, prior_record=prior_record, with_one=True, replay_row=4)
         record = state['accounts'][ROUTE['accounts'][0]]
         self.assertEqual(record['status'], 'cooldown', record.get('reason'))
         self.assertEqual(selected[0], 'CONVINCE THEM TO HEAD EAST INSTEAD')
@@ -500,6 +502,49 @@ class BrowserFlow(unittest.TestCase):
         credit = record['checklist_completed']['one/east/smaller']
         self.assertEqual(credit['attempt_id'], attempt['id'])
         self.assertEqual(credit['accepted'][1], {'stage': 'direction', 'label': selected[0]})
+        self.assertEqual(emails, 0)
+
+    def test_verified_replay_refuses_to_open_an_earlier_story(self):
+        from dragonbot.checklist import start_attempt, ROUTES
+
+        prior_record = {}
+        start_attempt(prior_record, plan=ROUTES[4])
+        state, requests, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=3, prior_record=prior_record, with_one=True, replay_row=0)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'retry_wait')
+        self.assertIn('earlier or unverified story', record['reason'])
+        self.assertNotIn('/archway', requests)
+        self.assertNotIn('checklist_completed', record)
+        self.assertEqual(selected, [])
+        self.assertEqual(emails, 1)
+
+    def test_verified_replay_stops_on_an_unproven_submission(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        prior_record = {}
+        attempt = start_attempt(prior_record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        attempt['pending'] = {'stage': 'direction', 'options': ['head east toward the roar', 'another choice']}
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record, replay_row=0)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'retry_wait')
+        self.assertIn('interrupted choice could not be verified', record['reason'])
+        self.assertEqual(record['checklist_attempt'], attempt)
+        self.assertNotIn('checklist_completed', record)
+        self.assertEqual(selected, [])
+        self.assertEqual(emails, 1)
+
+    def test_verified_replay_awards_fresh_route_to_current_replay(self):
+        from dragonbot.checklist import ROUTES
+        from dragonbot.replay_report import verified_row_credit
+
+        state, _, selected, emails = self.exercise_latest_recording(replay_row=0)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[:2], ['Enter the valley alone', 'Head east toward the roar'])
+        self.assertIsNotNone(verified_row_credit(record, ROUTES[0], 'test-replay'))
         self.assertEqual(emails, 0)
 
     def test_two_companion_departure_uses_solo_direction_before_assessing_bigger_cadet(self):
