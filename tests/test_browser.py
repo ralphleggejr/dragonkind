@@ -333,7 +333,7 @@ class BrowserFlow(unittest.TestCase):
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
                                   bigger=False, paraphrase=False, observed_scenes=None, with_one=False, replay_row=None,
-                                  archived_attempt=None, green_with_squadmate=False):
+                                  archived_attempt=None, green_with_squadmate=False, direct_scream=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -361,6 +361,11 @@ class BrowserFlow(unittest.TestCase):
                 if paraphrase else LIVE_BIGGER_CADET)
         if paraphrase:
             rows[9 if departure else 8] = 'Take a moment to size up the scene before acting'
+        post_tree_scene = 17 if departure else 16
+        if direct_scream:
+            walk_scene = 6 if departure else 5
+            rows[walk_scene:walk_scene + 2] = ['Check on the scream']
+            post_tree_scene -= 1
         if unknown_resume:
             rows[resume_scene] = 'Unrecorded detour'
         entry = 'Continue your story' if resumed else 'Brave Threshing'
@@ -421,7 +426,7 @@ class BrowserFlow(unittest.TestCase):
                 appendFuture();
             }
             function next(){scene++;draw()} draw();
-            </script></body></html>'''.replace('ROWS', json.dumps(rows)).replace('ENDING', str(ending_pages)).replace('POST_TREE_SCENE', str(17 if departure else 16)).replace('EXTRA_OPTION', json.dumps(extra_option)).replace('HIDDEN_EXTRA', json.dumps(hidden_extra)).replace('DELAYED_SHADOW', json.dumps(delayed_shadow)).replace('HIDDEN_SHADOW', json.dumps(hidden_shadow)).replace('SHADOW', json.dumps(shadow_option)).replace('KNOWN_NARRATIVE', json.dumps(known_narrative)).replace('START_SCENE', str(resume_scene)).replace('TRANSPARENT_FUTURE', json.dumps(transparent_future)).replace('STAGGERED_VALLEY', json.dumps(staggered_valley)).replace('NEVER_REVEAL_VALLEY', json.dumps(never_reveal_valley)).replace('RED_DRAGON', json.dumps(red))
+            </script></body></html>'''.replace('ROWS', json.dumps(rows)).replace('ENDING', str(ending_pages)).replace('POST_TREE_SCENE', str(post_tree_scene)).replace('EXTRA_OPTION', json.dumps(extra_option)).replace('HIDDEN_EXTRA', json.dumps(hidden_extra)).replace('DELAYED_SHADOW', json.dumps(delayed_shadow)).replace('HIDDEN_SHADOW', json.dumps(hidden_shadow)).replace('SHADOW', json.dumps(shadow_option)).replace('KNOWN_NARRATIVE', json.dumps(known_narrative)).replace('START_SCENE', str(resume_scene)).replace('TRANSPARENT_FUTURE', json.dumps(transparent_future)).replace('STAGGERED_VALLEY', json.dumps(staggered_valley)).replace('NEVER_REVEAL_VALLEY', json.dumps(never_reveal_valley)).replace('RED_DRAGON', json.dumps(red))
         if role_only_continue:
             play_html = play_html.replace('data-page-next', '')
         def site(route):
@@ -568,6 +573,28 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(selected[0], 'HOLD YOUR GROUND AND LOWER YOUR EYES')
         self.assertNotIn('checklist_completed', record)
         self.assertEqual(state['checklist_replay']['row'], 0)
+        self.assertEqual(emails, 0)
+
+    def test_guide_route_resumes_when_the_site_goes_straight_to_the_scream(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        prior_record = {}
+        attempt = start_attempt(prior_record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        accept_choice(attempt, 'direction', 'Head east toward the roar')
+        accept_choice(attempt, 'sighting', 'Lower your eyes in respect')
+        attempt['pending'] = {'stage': 'after_sighting',
+                              'options': ['head deeper into the forest', 'another choice']}
+
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=5, prior_record=prior_record, replay_row=0, direct_scream=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], 'Check on the scream')
+        credit = verified_row_credit(record, ROUTES[0], 'test-replay')
+        self.assertIsNotNone(credit)
+        self.assertNotIn('after_sighting', [entry['stage'] for entry in credit['accepted']])
         self.assertEqual(emails, 0)
 
     def test_archived_route_mismatch_emails_the_expected_stage_and_options(self):

@@ -1,7 +1,7 @@
 """Verify and report the current replay row before opening the next one."""
 from datetime import datetime, timezone
 
-from .checklist import ROUTES, accepted_progress_matches, recorded_tree_ending, route_key, stages
+from .checklist import ROUTES, accepted_route_is_complete, recorded_tree_ending, route_key
 from .core import save_state
 from .replay import REPLAY_ACCOUNT_COUNT
 
@@ -57,7 +57,7 @@ def verified_row_credit(record, plan, replay_id):
         return None
     if not all('stage' in entry for entry in accepted):
         return None
-    if len(accepted) != len(stages(plan)) or not accepted_progress_matches(plan, accepted):
+    if not accepted_route_is_complete(plan, accepted):
         return None
     ending = recorded_tree_ending(accepted)
     if ending is None or credit.get('ending') != ending:

@@ -93,9 +93,11 @@ class Checklist(unittest.TestCase):
                 self.assertEqual(select_stage('direction', ('one', 'east', 'smaller'), menu), 2)
                 self.assertEqual(select_stage('direction', ('one', 'west', 'smaller'), menu), 0)
                 self.assertEqual(select_stage('departure', ('one-leave', 'east', 'smaller'), menu), 1)
-                for company in ('alone', 'two', 'one-leave'):
+                for company in ('alone', 'one-leave', 'two-leave'):
                     with self.assertRaises(StoryPositionError):
                         select_stage('direction', (company, 'east', 'smaller'), menu)
+        with self.assertRaises(StoryPositionError):
+            select_stage('direction', ('two', 'east', 'smaller'), ['Persuade your squadmate to travel east'])
 
     def test_green_sighting_requires_both_holding_ground_and_lowering_eyes(self):
         plan = ('one', 'east', 'smaller')
@@ -224,7 +226,7 @@ class Checklist(unittest.TestCase):
             ('departure', ['Leave them', 'Leave them to die']),
             ('direction', ['Head east with your squadmates', 'Head west toward the scent']),
             ('cadet', ['Ignore Dagger', 'Ignore the dagger']),
-            ('cadet', ['Charge the bigger cadet anyway', 'Engage the smaller cadet']),
+            ('cadet', ['Charge the bigger cadet or engage the smaller cadet']),
             ('tree', ['Continue to the valley center']),
         ):
             with self.subTest(stage=stage), self.assertRaises(StoryPositionError):

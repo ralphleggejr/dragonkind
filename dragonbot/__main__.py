@@ -11,8 +11,9 @@ from .core import load_state, save_state, shadow, login_request_summary, refresh
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
 from .story_options import StoryOptionHistory
-from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, award_completion, fingerprint,
-    next_route, route_key, select_stage, stages, start_attempt, story_matches)
+from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_progress_index,
+    accepted_route_is_complete, award_completion, fingerprint, next_route, route_key, select_stage,
+    stages, start_attempt, story_matches, story_stage_for_menu)
 from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
     replay_route, resume_archived_story)
 from .replay_report import finish_verified_row, verified_row_credit
@@ -757,10 +758,9 @@ def finish_story_result(page, route, state, account, result=None):
     """Reach Rotunda through the observed result before committing any credit."""
     record = state['accounts'][account]
     attempt = record.get('checklist_attempt')
-    if attempt and not attempt.get('pending'):
-        expected = stages(attempt['route'])
-        if tuple(entry['stage'] for entry in attempt['accepted']) == expected:
-            attempt['tree_ending_verified'] = True
+    if (attempt and not attempt.get('pending')
+            and accepted_route_is_complete(attempt['route'], attempt['accepted'])):
+        attempt['tree_ending_verified'] = True
     if result is not None:
         target = urlsplit(urljoin(page.url, result.get_attribute('href') or ''))
         if target.scheme != 'https' or target.netloc != 'dragonkind.com' or target.path != '/rotunda':
@@ -804,7 +804,9 @@ def follow_checklist(page, route, state, account):
             attempt = None
     else:
         plan = tuple(attempt['route']) if attempt else next_route(record)
-    index = len(attempt['accepted']) if attempt else None
+    index = accepted_progress_index(plan, attempt['accepted']) if attempt else None
+    if attempt and index is None:
+        raise StoryPositionError('The saved story choices do not form the assigned route')
     foreign_story = 'The open story could not be matched to a saved route'
     tentative_start = False
     assessment_submitted = False
@@ -846,7 +848,7 @@ def follow_checklist(page, route, state, account):
                 attempt = resume_archived_story(record, replay, account)
                 if attempt:
                     plan = tuple(attempt['route'])
-                    index = len(attempt['accepted'])
+                    index = accepted_progress_index(plan, attempt['accepted'])
                     save_state(STATE, state)
                     print(f'{account} resuming earlier route {route_key(plan)} before the verification replay.', flush=True)
             if replay and not attempt and label != 'brave threshing':
@@ -881,14 +883,20 @@ def follow_checklist(page, route, state, account):
 
         onward_count = 0
         route_stages = stages(plan)
-        expected_stage = route_stages[index] if index is not None and index < len(route_stages) else None
         group = tree_choice_group(page, rows)
         try:
             snapshot = checkpoint_snapshot(page, group)
             all_labels = [option['text'] for option in snapshot['options']]
+            menu_index = story_stage_for_menu(route_stages, index, all_labels)
+            expected_stage = route_stages[menu_index] if menu_index is not None and menu_index < len(route_stages) else None
             tree_choices = any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
             mentions_shadow = shadow(all_labels)
             pending = attempt.get('pending') if attempt else None
+            if pending and pending['stage'] == 'after_sighting' and menu_index != index and expected_stage == 'scream':
+                # The optional walk left no route-defining choice to verify.
+                attempt.pop('pending')
+                save_state(STATE, state)
+                pending = None
 
             def record_tree_options(options):
                 option_history.record('post_tree', route_key(plan) if attempt else None, options)
@@ -934,6 +942,8 @@ def follow_checklist(page, route, state, account):
             raise StoryPositionError(foreign_story)
         if index is None:
             index = resumed_stage(plan, labels)
+        else:
+            index = story_stage_for_menu(route_stages, index, labels)
         if index >= len(route_stages):
             raise StoryPositionError('Unexpected choice after the supported tree ending')
         stage = route_stages[index]
@@ -1074,7 +1084,9 @@ def story_failure_details(state, account):
         plan = tuple(attempt['route'])
         accepted = attempt.get('accepted', [])
         expected = stages(plan)
-        stage = expected[len(accepted)] if len(accepted) < len(expected) else 'result/cooldown'
+        index = accepted_progress_index(plan, accepted)
+        stage = ('unverified saved progress' if index is None
+                 else expected[index] if index < len(expected) else 'result/cooldown')
         lines.extend((f'Attempt route: {route_key(plan)}', f'Expected stage: {stage}'))
         if accepted:
             last = accepted[-1]
