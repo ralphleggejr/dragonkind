@@ -333,13 +333,15 @@ class BrowserFlow(unittest.TestCase):
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
                                   bigger=False, paraphrase=False, observed_scenes=None, with_one=False, replay_row=None,
-                                  archived_attempt=None):
+                                  archived_attempt=None, green_with_squadmate=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
         context.expose_function('captureChoice', lambda text: selected.append(text))
         rows = [alternatives[0] for alternatives in FIXTURE_STEPS[2:]]
         rows[4] = 'Lower your eyes in respect' if red else 'Lower your eyes and turn to face it'
+        if green_with_squadmate:
+            rows[4] = 'HOLD YOUR GROUND AND LOWER YOUR EYES'
         if orange:
             rows[4] = ('Avert your gaze and respectfully back away' if paraphrase
                        else 'Lower your eyes in respect and retreat')
@@ -386,6 +388,8 @@ class BrowserFlow(unittest.TestCase):
                     document.body.innerHTML=`<p>Scene ${scene}</p><button data-page-next onclick="next()">Continue</button>`;
                 } else {
                     let options=[label, 'Another choice'];
+                    if(label==='HOLD YOUR GROUND AND LOWER YOUR EYES') options=[
+                        label, 'LOWER YOUR EYES AND BACK AWAY', 'LUNGE TOWARD YOUR SQUADMATE TO PROTECT THEM'];
                     if(label==='CONVINCE THEM TO HEAD EAST INSTEAD') options=[
                         'LEAVE YOUR SQUADMATE', 'GO WEST WITH YOUR SQUADMATE', label];
                     if(label.startsWith('DAGGERS OR NOT') || label.startsWith('Your squadmate needs help')) {
@@ -544,6 +548,25 @@ class BrowserFlow(unittest.TestCase):
         self.assertNotIn('checklist_attempt', record)
         self.assertEqual(record['handoff_checked_for_replay'], 'test-replay')
         self.assertEqual(state['checklist_replay']['prior_progress'][account]['checklist_attempt'], attempt)
+        self.assertEqual(state['checklist_replay']['row'], 0)
+        self.assertEqual(emails, 0)
+
+    def test_resumed_companion_route_holds_ground_at_the_green_sighting(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+
+        prior_record = {'handoff_checked_for_replay': 'test-replay'}
+        attempt = start_attempt(prior_record, plan=ROUTES[4])
+        attempt['handoff_for_replay'] = 'test-replay'
+        accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH ONE OF YOUR SQUADMATES')
+        accept_choice(attempt, 'direction', 'CONVINCE THEM TO HEAD EAST INSTEAD')
+
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record, with_one=True,
+            replay_row=0, green_with_squadmate=True)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], 'HOLD YOUR GROUND AND LOWER YOUR EYES')
+        self.assertNotIn('checklist_completed', record)
         self.assertEqual(state['checklist_replay']['row'], 0)
         self.assertEqual(emails, 0)
 

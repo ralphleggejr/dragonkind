@@ -97,6 +97,24 @@ class Checklist(unittest.TestCase):
                     with self.assertRaises(StoryPositionError):
                         select_stage('direction', (company, 'east', 'smaller'), menu)
 
+    def test_green_sighting_requires_both_holding_ground_and_lowering_eyes(self):
+        plan = ('one', 'east', 'smaller')
+        other_choices = ['Lower your eyes and back away', 'Lunge toward your squadmate to protect them']
+        for hold_ground in (
+            'Hold your ground and lower your eyes',
+            'Lower your eyes and hold your ground',
+            'Stand your ground while lowering your gaze',
+        ):
+            with self.subTest(label=hold_ground):
+                self.assertEqual(select_stage('sighting', plan, [*other_choices, hold_ground]), 2)
+        for unsafe in (
+            'Hold your ground',
+            'Hold your ground or lower your eyes',
+            'Hold your ground and do not lower your eyes',
+        ):
+            with self.subTest(label=unsafe), self.assertRaises(StoryPositionError):
+                select_stage('sighting', plan, [*other_choices, unsafe])
+
     def test_bigger_cadet_paraphrases_cannot_bypass_assessment_or_mix_targets(self):
         bigger = 'Your squadmate is at risk, so rush the larger opponent despite the dagger'
         for stage, labels in (

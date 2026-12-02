@@ -120,6 +120,8 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
     (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: (?:in respect|respectfully) and (?:back away|step back)"
      r"| and respectfully (?:back away|step back))", 'lower eyes and retreat'),
     (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold|stand) ground", 'lower eyes and hold ground'),
+    (r"(?:hold|stand) ground (?:and (?:lower eyes|lower gaze|avert gaze)"
+     r"|while (?:lowering eyes|lowering gaze|averting gaze))", 'lower eyes and hold ground'),
     (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold position|stay where you are)", 'lower eyes and hold position'),
     (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold still|stay still|stay motionless)", 'lower eyes and hold still'),
     (r"(?:lower eyes|lower gaze|avert gaze) (?:in respect|respectfully)", 'lower eyes in respect'),
