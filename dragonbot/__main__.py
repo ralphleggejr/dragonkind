@@ -13,7 +13,8 @@ from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_
 from .story_options import StoryOptionHistory
 from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, award_completion, fingerprint,
     next_route, route_key, select_stage, stages, start_attempt, story_matches)
-from .replay import attempt_matches_replay, begin_replay, replay_route
+from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
+    replay_route, resume_archived_story)
 from .replay_report import finish_verified_row, verified_row_credit
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
@@ -699,6 +700,8 @@ def confirm_account_cooldown(page, route, state, account, context):
     attempt = record.get('checklist_attempt')
     replay = state.get('checklist_replay')
     attributable = replay is None or attempt_matches_replay(attempt, replay, replay_route(replay))
+    if replay:
+        record['handoff_checked_for_replay'] = replay['id']
     ending_transition = bool(attempt and attempt.get('ending_transition_confirmed'))
     if ending_transition:
         evidence['ending_transition_confirmed'] = True
@@ -794,13 +797,15 @@ def follow_checklist(page, route, state, account):
     replay = state.get('checklist_replay')
     if replay:
         plan = replay_route(replay)
-        if not attempt_matches_replay(attempt, replay, plan) or not (
+        if continuing_earlier_story(attempt, replay):
+            plan = tuple(attempt['route'])
+        elif not attempt_matches_replay(attempt, replay, plan) or not (
                 attempt.get('entry_confirmed') or attempt['accepted']):
             attempt = None
     else:
         plan = tuple(attempt['route']) if attempt else next_route(record)
     index = len(attempt['accepted']) if attempt else None
-    foreign_story = 'An earlier or unverified story is still open; finish it on the site before starting the verified route'
+    foreign_story = 'The open story could not be matched to a saved route'
     tentative_start = False
     assessment_submitted = False
     onward_count = 0
@@ -837,12 +842,21 @@ def follow_checklist(page, route, state, account):
             if len(onward) != 1 or onward_count >= max_onward:
                 raise StoryPositionError('Expected one known story continuation')
             label = normalized(onward[0]['text'])
+            if replay and not attempt and label == 'continue your story':
+                attempt = resume_archived_story(record, replay, account)
+                if attempt:
+                    plan = tuple(attempt['route'])
+                    index = len(attempt['accepted'])
+                    save_state(STATE, state)
+                    print(f'{account} resuming earlier route {route_key(plan)} before the verification replay.', flush=True)
             if replay and not attempt and label != 'brave threshing':
                 raise StoryPositionError(foreign_story)
             starts_story = (label == 'brave threshing' and onward[0]['tag'] == 'BUTTON'
                             and not tentative_start)
             if starts_story:
                 if replay:
+                    plan = replay_route(replay)
+                    record['handoff_checked_for_replay'] = replay['id']
                     attempt = start_attempt(record, plan=plan, replay_id=replay['id'])
                 else:
                     attempt = start_attempt(record)
@@ -872,11 +886,23 @@ def follow_checklist(page, route, state, account):
         try:
             snapshot = checkpoint_snapshot(page, group)
             all_labels = [option['text'] for option in snapshot['options']]
+            tree_choices = any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
+            mentions_shadow = shadow(all_labels)
             pending = attempt.get('pending') if attempt else None
-            if pending and (pending['stage'] != expected_stage or pending['options'] != fingerprint(all_labels)):
+
+            def record_tree_options(options):
+                option_history.record('post_tree', route_key(plan) if attempt else None, options)
+
+            if pending and (pending['stage'] != expected_stage
+                            or sorted(pending['options']) != sorted(fingerprint(all_labels))):
                 if replay:
+                    tree_anomaly = mentions_shadow or (
+                        (expected_stage == 'post_tree' or tree_choices) and len(all_labels) > 2)
+                    if tree_anomaly:
+                        check_tree_checkpoint(page, state, account, 'initial', record_options=record_tree_options,
+                                              initial_snapshot=snapshot)
                     option_history.record(expected_stage, route_key(plan), snapshot['options'])
-                    raise StoryPositionError('An interrupted choice could not be verified; finish this story on the site')
+                    raise StoryPositionError('An interrupted choice could not be verified')
                 # A changed scene cannot prove which choice the interrupted submit accepted.
                 record.pop('checklist_attempt', None)
                 save_state(STATE, state)
@@ -884,12 +910,7 @@ def follow_checklist(page, route, state, account):
                 index = None
                 expected_stage = None
             route_name = route_key(plan) if attempt else None
-            checkpoint = (expected_stage == 'post_tree'
-                          or any(story_matches(all_labels, options) for options in CHOICES['post_tree'])
-                          or shadow(all_labels))
-
-            def record_tree_options(options):
-                option_history.record('post_tree', route_name, options)
+            checkpoint = expected_stage == 'post_tree' or tree_choices or mentions_shadow
 
             if checkpoint:
                 if expected_stage == 'post_tree':
@@ -1044,7 +1065,39 @@ def save_failure_screenshot(page, account, preserve_animations=False):
         return None
 
 
-def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None):
+def story_failure_details(state, account):
+    record = state['accounts'][account]
+    attempt = record.get('checklist_attempt')
+    replay = state.get('checklist_replay')
+    lines = []
+    if attempt and tuple(attempt.get('route', ())) in ROUTES:
+        plan = tuple(attempt['route'])
+        accepted = attempt.get('accepted', [])
+        expected = stages(plan)
+        stage = expected[len(accepted)] if len(accepted) < len(expected) else 'result/cooldown'
+        lines.extend((f'Attempt route: {route_key(plan)}', f'Expected stage: {stage}'))
+        if accepted:
+            last = accepted[-1]
+            lines.append(f"Last accepted choice ({last['stage']}): {last['label']}")
+    elif replay:
+        lines.extend((f'Assigned replay route: {route_key(replay_route(replay))}', 'Expected stage: story entry'))
+
+    controls = record.get('story_diagnostic', {}).get('controls', [])
+    rows = [row for row in controls if row['tag'] == 'LABEL' and row['text']]
+    if not rows:
+        rows = [row for row in controls if normalized(row['text']) in ('brave threshing', 'continue your story', 'continue')
+                and row['painted']]
+    if rows:
+        lines.append('Options on the page:')
+        for row in rows:
+            suffix = '' if row['painted'] else ' (hidden / not yet revealed)'
+            lines.append(f"- {row['text']}{suffix}")
+    else:
+        lines.append('Story options were unavailable in this snapshot.')
+    return '\n'.join(lines), [row['text'] for row in rows]
+
+
+def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None, choices=()):
     record = state['accounts'].setdefault(account, {})
     if protected_pause(record):
         alert(state, account, record.get('reason') or 'Tree checkpoint requires review', page,
@@ -1060,8 +1113,11 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
             'Saved site cooldowns are preserved; shadow and unusual-option pauses are protected.'
             + ('\n\n' + details if details else ''))
     print(f'Automatic retry scheduled for {account} at {retry_time}.', flush=True)
-    if record.get('last_error_notified_reason') != reason:
+    menu = sorted(normalized(label) for label in choices)
+    if (record.get('last_error_notified_reason') != reason
+            or record.get('last_error_notified_choices', []) != menu):
         record['last_error_notified_reason'] = reason
+        record['last_error_notified_choices'] = menu
         queue_account_notification(state, account, f'Dragonkind error; retry scheduled - {account}', body, page)
     else:
         save_state(STATE, state)
@@ -1159,10 +1215,11 @@ def play(browser, route, state, account, restart_browser=None):
         detail = f'{type(error).__name__}; {error}' if isinstance(error, (LoginRequestRejected, StoryPositionError)) else type(error).__name__
         reason = f'Failure while {phase} ({detail})'
         checks = record.get('tree_checkpoint_checks', [])
-        handle_account_failure(state, account, reason,
-              page,
-              details=tree_report_details(account, checks, f'RETRY SCHEDULED: {reason}') if checks else None,
-              configured_accounts=route['accounts'])
+        details, choices = story_failure_details(state, account) if story_started else ('', [])
+        if checks:
+            details += '\n\n' + tree_report_details(account, checks, f'RETRY SCHEDULED: {reason}')
+        handle_account_failure(state, account, reason, page, details=details or None,
+                               configured_accounts=route['accounts'], choices=choices)
     finally:
         context.close()
 
@@ -1444,7 +1501,7 @@ def main():
             refresh_global_pause(state, route['accounts'])
             old = state['accounts'].get(args.account, {})
             updated = {'next_run': old.get('next_run', 0)}
-            for key in ('checklist_completed', 'error_outbox', 'last_error_screenshot',
+            for key in ('checklist_completed', 'handoff_checked_for_replay', 'error_outbox', 'last_error_screenshot',
                         'notification_pending', 'notification_retry_at', 'notification_urgent',
                         'notification_body', 'notification_subject', 'notification_details'):
                 if key in old:

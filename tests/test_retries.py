@@ -72,6 +72,17 @@ class AutomaticRetries(unittest.TestCase):
                 self.assertEqual(record['retry_attempts'], 1)
                 self.assertFalse(state['global_pause'])
 
+    def test_different_options_with_the_same_error_trigger_a_new_email(self):
+        state = {'accounts': {'a': {}}, 'global_pause': False}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+                 patch('dragonbot.__main__.notify') as mail:
+                handle_account_failure(state, 'a', REASON, choices=['One option', 'Two options'])
+                handle_account_failure(state, 'a', REASON, choices=['Two options', 'One option'])
+                mail.assert_called_once()
+                handle_account_failure(state, 'a', REASON, choices=['One option', 'A new option'])
+                self.assertEqual(mail.call_count, 2)
+
     def test_retrying_a_failed_error_email_does_not_pause_or_reschedule_the_account(self):
         state, now = {'accounts': {'a': {'next_run': 0}}, 'global_pause': False}, [1000]
         with tempfile.TemporaryDirectory() as directory:

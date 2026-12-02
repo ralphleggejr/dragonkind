@@ -1,4 +1,5 @@
 """Start a verification replay without discarding the prior local checklist."""
+from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
@@ -42,3 +43,37 @@ def attempt_matches_replay(attempt, replay, plan):
     return (attempt is not None and attempt.get('replay_id') == replay['id']
             and tuple(attempt['route']) == plan
             and accepted_progress_matches(plan, attempt['accepted']))
+
+
+def valid_earlier_story(attempt):
+    return (attempt is not None and bool(attempt.get('id'))
+            and tuple(attempt.get('route', ())) in ROUTES
+            and (attempt.get('entry_confirmed') or bool(attempt.get('accepted')))
+            and isinstance(attempt.get('accepted'), list)
+            and accepted_progress_matches(tuple(attempt['route']), attempt['accepted']))
+
+
+def continuing_earlier_story(attempt, replay):
+    return valid_earlier_story(attempt) and attempt.get('handoff_for_replay') == replay['id']
+
+
+def resume_archived_story(record, replay, account):
+    """Adopt the saved, pre-replay attempt once, after seeing Continue your story."""
+    if (replay['row'] != 0 or record.get('handoff_checked_for_replay') == replay['id']
+            or record.get('checklist_attempt') or record.get('checklist_completed')):
+        return None
+    started = replay.get('started_at')
+    if started:
+        started_at = datetime.fromisoformat(started).timestamp()
+        for key in ('cooldown_confirmation', 'last_cooldown_confirmation'):
+            evidence = record.get(key, {})
+            if evidence.get('confirmed_at_epoch', 0) >= started_at:
+                return None
+    saved = replay.get('prior_progress', {}).get(account, {}).get('checklist_attempt')
+    if not valid_earlier_story(saved) or saved.get('replay_id') == replay['id']:
+        return None
+    attempt = deepcopy(saved)
+    attempt['handoff_for_replay'] = replay['id']
+    record['handoff_checked_for_replay'] = replay['id']
+    record['checklist_attempt'] = attempt
+    return attempt

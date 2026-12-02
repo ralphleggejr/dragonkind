@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from dragonbot.checklist import ROUTES, alternatives, route_key, stages
 from dragonbot.core import load_state, save_state
-from dragonbot.replay import begin_replay
+from dragonbot.replay import begin_replay, resume_archived_story
 from dragonbot.replay_report import finish_verified_row, verified_row_credit
 
 
@@ -182,3 +182,17 @@ class ReplayReport(unittest.TestCase):
                 run_scheduler()
         self.assertEqual(events, [('run', last, 0), ('email', RECIPIENT, 0), ('run', first, 1)])
         self.assertEqual(load_state(self.path)['checklist_replay']['row'], 1)
+
+
+    def test_cooldown_confirmed_after_replay_start_retires_the_archived_story(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        account = ACCOUNTS[0]
+        attempt = start_attempt({})
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        replay = self.state['checklist_replay']
+        replay.update(started_at='2026-12-02T00:00:00+00:00',
+                      prior_progress={account: {'checklist_attempt': attempt}})
+        record = {'last_cooldown_confirmation': {'confirmed_at_epoch': 1796220000}}
+        self.assertIsNone(resume_archived_story(record, replay, account))
+        self.assertNotIn('checklist_attempt', record)

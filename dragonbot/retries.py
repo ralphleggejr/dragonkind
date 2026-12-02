@@ -34,5 +34,5 @@ def schedule_retry(record, reason, now):
 
 
 def clear_retry_after_success(record):
-    for key in ('retry_at', 'retry_attempts', 'last_error_notified_reason', 'reason', 'pause_scope'):
+    for key in ('retry_at', 'retry_attempts', 'last_error_notified_reason', 'last_error_notified_choices', 'reason', 'pause_scope'):
         record.pop(key, None)
