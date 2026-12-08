@@ -99,6 +99,15 @@ class Checklist(unittest.TestCase):
         with self.assertRaises(StoryPositionError):
             select_stage('direction', ('two', 'east', 'smaller'), ['Persuade your squadmate to travel east'])
 
+    def test_squad_direction_wording_applies_to_the_two_companion_route(self):
+        menu = ['Leave your squadmates', 'Go east with your squad', 'Convince them to head west instead']
+        self.assertEqual(select_stage('direction', ('two', 'east', 'smaller'), menu), 1)
+        self.assertEqual(select_stage('direction', ('two', 'west', 'smaller'), menu), 2)
+        self.assertEqual(select_stage('departure', ('two-leave', 'east', 'smaller'), menu), 0)
+        for company in ('alone', 'one', 'one-leave', 'two-leave'):
+            with self.subTest(company=company), self.assertRaises(StoryPositionError):
+                select_stage('direction', (company, 'east', 'smaller'), menu)
+
     def test_green_sighting_requires_both_holding_ground_and_lowering_eyes(self):
         plan = ('one', 'east', 'smaller')
         other_choices = ['Lower your eyes and back away', 'Lunge toward your squadmate to protect them']

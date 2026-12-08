@@ -1023,11 +1023,13 @@ def deliver_account_notification(state, account):
         try:
             notify(notice['subject'], body, recipient=TREE_REPORT_TO,
                    attachments=[attachment] if attachment else None, attachment_root=image_root(STATE))
-        except Exception:
+        except Exception as error:
             notice['retry_at'] = time.time() + MAIL_RETRY_SECONDS
-            print('Notification could not be delivered; email will retry automatically.', flush=True)
+            print(f'Notification could not be delivered for {account} ({type(error).__name__}); '
+                  'email will retry automatically.', flush=True)
         else:
             outbox.remove(notice)
+            print(f"SMTP accepted the notification for {account} ({notice['subject']}).", flush=True)
         record['notification_pending'] = bool(outbox)
         if outbox:
             record['notification_retry_at'] = min(item['retry_at'] for item in outbox)

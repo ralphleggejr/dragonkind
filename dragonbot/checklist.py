@@ -112,7 +112,7 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
      r'\2 with \1'),
     (r"talk (squadmates?) into (?:heading|going|walking|traveling) (east|west)(?: instead)?", r'\2 with \1'),
     (r"(?:(?:head|go|walk|travel) )?(east|west) together", r'\1 together'),
-    (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:two )?squadmates",
+    (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:(?:two )?squadmates|squad)",
      r'\1 with squadmates'),
     (r"(?:(?:head|go|walk|travel|set out) )?east(?: toward| following) roar|follow roar east", 'east toward roar'),
     (r"(?:(?:head|go|walk|travel|set out) )?west(?: toward| following) (?:scent|smell)|follow (?:scent|smell) west", 'west toward scent'),

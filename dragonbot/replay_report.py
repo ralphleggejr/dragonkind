@@ -109,8 +109,9 @@ def finish_verified_row(state, path, notify, recipient, retry_seconds, now):
     save_state(path, state)
     try:
         notify(title, '\n'.join(lines), recipient=recipient)
-    except Exception:
-        print(f'Checklist row {row + 1} report could not be sent. It will be retried.', flush=True)
+    except Exception as error:
+        print(f'Checklist row {row + 1} report could not be sent ({type(error).__name__}). '
+              'It will be retried.', flush=True)
         return False
     replay['row'] = row + 1
     replay.pop('report_retry_at', None)

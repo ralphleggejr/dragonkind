@@ -58,9 +58,12 @@ class ErrorNotifications(unittest.TestCase):
     def test_shadow_attaches_masked_evidence_before_delivery(self):
         attachment = {'file': 'fixture.png', 'name': 'dragonkind-error.png'}
         with patch('dragonbot.__main__.save_failure_screenshot', return_value=attachment) as capture, \
-             patch('dragonbot.__main__.read_checkpoint_png'), patch('dragonbot.__main__.notify') as send:
+             patch('dragonbot.__main__.read_checkpoint_png'), patch('dragonbot.__main__.notify') as send, \
+             patch('builtins.print') as log:
             alert(self.state, 'a', 'A post-tree story option mentions shadow', page='fixture page',
                   global_pause=False, preserve_animations=True)
         capture.assert_called_once_with('fixture page', 'a', preserve_animations=True)
+        self.assertTrue(any('SMTP accepted the notification for a' in call.args[0]
+                            for call in log.call_args_list))
         self.assertEqual(send.call_args.kwargs['attachments'], [attachment])
         self.assertEqual(load_state(self.path)['accounts']['a']['last_error_screenshot'], attachment)

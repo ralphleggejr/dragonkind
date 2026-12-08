@@ -333,7 +333,7 @@ class BrowserFlow(unittest.TestCase):
                                   never_reveal_valley=False, extra_option=None, hidden_extra=False,
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
                                   bigger=False, paraphrase=False, observed_scenes=None, with_one=False, replay_row=None,
-                                  archived_attempt=None, green_with_squadmate=False, direct_scream=False):
+                                  archived_attempt=None, green_with_squadmate=False, direct_scream=False, with_two=False):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -350,6 +350,8 @@ class BrowserFlow(unittest.TestCase):
         rows[19] = 'Lower your eyes but keep your body neutral, letting them decide'
         if with_one:
             rows[2:4] = ['ENTER THE VALLEY WITH ONE OF YOUR SQUADMATES', 'CONVINCE THEM TO HEAD EAST INSTEAD']
+        if with_two:
+            rows[2:4] = ['ENTER THE VALLEY WITH TWO OF YOUR SQUADMATES', 'GO EAST WITH YOUR SQUAD']
         if departure:
             rows[2] = 'Enter with two of your squadmates'
             rows.insert(3, 'Leave your squadmates and continue alone')
@@ -395,6 +397,8 @@ class BrowserFlow(unittest.TestCase):
                     let options=[label, 'Another choice'];
                     if(label==='HOLD YOUR GROUND AND LOWER YOUR EYES') options=[
                         label, 'LOWER YOUR EYES AND BACK AWAY', 'LUNGE TOWARD YOUR SQUADMATE TO PROTECT THEM'];
+                    if(label==='GO EAST WITH YOUR SQUAD') options=[
+                        'CONVINCE THEM TO HEAD WEST INSTEAD', label, 'LEAVE YOUR SQUADMATES'];
                     if(label==='CONVINCE THEM TO HEAD EAST INSTEAD') options=[
                         'LEAVE YOUR SQUADMATE', 'GO WEST WITH YOUR SQUADMATE', label];
                     if(label.startsWith('DAGGERS OR NOT') || label.startsWith('Your squadmate needs help')) {
@@ -514,6 +518,25 @@ class BrowserFlow(unittest.TestCase):
         credit = record['checklist_completed']['one/east/smaller']
         self.assertEqual(credit['attempt_id'], attempt['id'])
         self.assertEqual(credit['accepted'][1], {'stage': 'direction', 'label': selected[0]})
+        self.assertEqual(emails, 0)
+
+    def test_first_two_companion_route_resumes_at_the_recorded_squad_menu(self):
+        from dragonbot.checklist import ROUTES, accept_choice, route_key, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        prior_record = {'checklist_completed': {route_key(plan): {} for plan in ROUTES[:8]}}
+        attempt = start_attempt(prior_record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH TWO OF YOUR SQUADMATES')
+
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=3, prior_record=prior_record, with_two=True, replay_row=8)
+        record = state['accounts'][ROUTE['accounts'][0]]
+        self.assertEqual(record['status'], 'cooldown', record.get('reason'))
+        self.assertEqual(selected[0], 'GO EAST WITH YOUR SQUAD')
+        credit = verified_row_credit(record, ROUTES[8], 'test-replay')
+        self.assertIsNotNone(credit)
+        self.assertEqual(credit['attempt_id'], attempt['id'])
+        self.assertEqual(state['checklist_replay']['row'], 8)
         self.assertEqual(emails, 0)
 
     def test_verified_replay_reports_a_story_without_saved_evidence(self):
