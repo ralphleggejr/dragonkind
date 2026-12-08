@@ -334,7 +334,7 @@ class BrowserFlow(unittest.TestCase):
                                   notification_bodies=None, prior_record=None, departure=False, orange=False,
                                   bigger=False, paraphrase=False, observed_scenes=None, with_one=False, replay_row=None,
                                   archived_attempt=None, green_with_squadmate=False, direct_scream=False, with_two=False,
-                                  prior_review=None, reorder_review=False):
+                                  prior_review=None, reorder_review=False, review_reply=None):
         account = ROUTE['accounts'][0]
         context = self.browser.new_context()
         requests, selected = [], []
@@ -467,6 +467,12 @@ class BrowserFlow(unittest.TestCase):
             state['checklist_replay'] = {'id': 'test-replay', 'row': replay_row, 'accounts': ROUTE['accounts']}
             if archived_attempt is not None:
                 state['checklist_replay']['prior_progress'] = {account: {'checklist_attempt': archived_attempt}}
+        if review_reply is None:
+            # These cases stop after inspecting the unanswered request in saved state.
+            review_mock = patch('dragonbot.__main__.wait_for_reply_with_browser', return_value=False)
+        else:
+            review_mock = patch('dragonbot.__main__.read_review_reply',
+                                side_effect=lambda *args: review_reply(context.pages[0], requests, selected, *args))
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {'LOGIN_FLOW': 'recorded', 'LOGIN_EMAIL_CASE': 'original',
                     'PAGE_LOAD_TIMEOUT_SECONDS': '1', 'MFA_AUTO_SUBMIT': 'true',
@@ -478,6 +484,7 @@ class BrowserFlow(unittest.TestCase):
                  patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
                  patch('dragonbot.__main__.inbox'), patch('dragonbot.__main__.highwater', return_value=10), \
                  patch('dragonbot.__main__.wait_code', return_value='ABC123'), \
+                 patch('dragonbot.__main__.REVIEW_POLL_SECONDS', 0.025), review_mock, \
                  patch('dragonbot.__main__.notify') as notify, patch('dragonbot.__main__.save_failure_screenshot', return_value=None):
                 play(wrapped, ROUTE, state, account)
                 saved = json.loads((Path(directory) / 'state.json').read_text())
@@ -709,6 +716,88 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(selected[:2], ['Enter the valley alone', 'Head east toward the roar'])
         self.assertIsNotNone(verified_row_credit(record, ROUTES[0], 'test-replay'))
         self.assertEqual(emails, 0)
+
+    def test_choice_review_waits_on_the_open_page_and_continues_without_another_login(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        record = {}
+        attempt = start_attempt(record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        wording = 'Follow the thunder in the direction of the sunrise'
+        observed = []
+
+        def reply(page, requests, selected, token, sender, option_count, notice_count):
+            observed.append((page, page.url, requests.count('/enter'), list(selected), option_count, notice_count))
+            if len(observed) == 1:
+                return None
+            return 1
+
+        state, requests, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=3, prior_record=record, replay_row=0,
+            unknown_resume=wording, review_reply=reply)
+        self.assertEqual(len(observed), 2)
+        self.assertIs(observed[0][0], observed[1][0])
+        self.assertEqual([entry[1:] for entry in observed], [('https://dragonkind.com/play', 1, [], 2, 1)] * 2)
+        self.assertEqual(requests.count('/enter'), 1)
+        self.assertEqual(requests.count('/play'), 1)
+        self.assertEqual(selected[0], wording)
+        self.assertEqual(emails, 1)
+        self.assertNotIn('route_review', state)
+        self.assertIsNotNone(verified_row_credit(state['accounts'][ROUTE['accounts'][0]], ROUTES[0], 'test-replay'))
+
+    def test_changed_open_menu_requests_another_reply_even_when_new_choice_is_recognized(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        record = {}
+        attempt = start_attempt(record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        tokens = []
+
+        def reply(page, requests, selected, token, *args):
+            tokens.append(token)
+            if len(tokens) == 1:
+                page.locator('label[for="choice-0"]').evaluate('(label) => label.textContent = "Head east toward the roar"')
+                return 1
+            # The changed menu requires another answer. Closing the fixture leaves it saved.
+            page.close()
+            return None
+
+        state, requests, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=3, prior_record=record, replay_row=0,
+            unknown_resume='Follow the thunder in the direction of the sunrise', review_reply=reply)
+        self.assertEqual(selected, [])
+        self.assertEqual(requests.count('/enter'), 1)
+        self.assertEqual(emails, 2)
+        self.assertEqual(len(tokens), 2)
+        self.assertNotEqual(tokens[0], tokens[1])
+        self.assertEqual(state['route_review']['token'], tokens[1])
+        self.assertNotIn('answer', state['route_review'])
+        self.assertEqual(state['accounts'][ROUTE['accounts'][0]]['checklist_attempt']['id'], attempt['id'])
+
+    def test_uncertain_submission_waits_in_place_and_leaves_retry_to_the_scheduler(self):
+        from dragonbot.checklist import accept_choice, start_attempt
+
+        record = {}
+        attempt = start_attempt(record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        attempt['pending'] = {'stage': 'direction', 'options': ['head east toward the roar', 'another choice']}
+        observed = []
+
+        def reply(page, requests, selected, token, sender, option_count, notice_count):
+            observed.append((page, page.is_closed(), list(selected), option_count))
+            return 'retry' if len(observed) == 2 else None
+
+        state, requests, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=record, replay_row=0, review_reply=reply)
+        self.assertEqual(len(observed), 2)
+        self.assertIs(observed[0][0], observed[1][0])
+        self.assertEqual([entry[1:] for entry in observed], [(False, [], 0)] * 2)
+        self.assertEqual(requests.count('/enter'), 1)
+        self.assertEqual(selected, [])
+        self.assertEqual(emails, 1)
+        self.assertEqual(state['route_review']['answer'], 'retry')
+        self.assertEqual(state['accounts'][ROUTE['accounts'][0]]['checklist_attempt']['pending'], attempt['pending'])
 
     def test_two_companion_departure_uses_solo_direction_before_assessing_bigger_cadet(self):
         from dragonbot.checklist import ROUTES, route_key

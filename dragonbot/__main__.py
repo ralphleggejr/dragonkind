@@ -27,6 +27,7 @@ from .checkpoint_images import (ScreenshotEvidenceError, image_root,
 STATE = Path('data/state.json')
 TREE_REPORT_TO = 'rljr.code@gmail.com'
 MAIL_RETRY_SECONDS = 300
+REVIEW_POLL_SECONDS = 60
 TREE_OBSERVATION_SECONDS = 60
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
@@ -811,7 +812,7 @@ def emailed_selection(state, account, attempt, stage, labels):
                  if normalized(labels[i - 1]) == approved), None)
 
 
-def follow_checklist(page, route, state, account):
+def follow_checklist(page, route, state, account, rechecking_open_menu=False):
     record = state['accounts'][account]
     attempt = record.get('checklist_attempt')
     replay = state.get('checklist_replay')
@@ -835,10 +836,13 @@ def follow_checklist(page, route, state, account):
     for _ in range(70):
         wait_story_ready(page, allow_result=True)
         death_visible = visible(page, 'DEATH_SELECTOR').count()
+        if rechecking_open_menu and death_visible:
+            raise StoryPositionError('The open story no longer shows the menu sent for review')
         if replay and not attempt and death_visible:
             raise StoryPositionError(foreign_story)
         if (not replay or attempt) and (death_visible or (
-                (index is None or index < len(stages(plan))) and finish_known_death_pages(page))):
+                not rechecking_open_menu and (index is None or index < len(stages(plan)))
+                and finish_known_death_pages(page))):
             record['death_screen_seen'] = True
             wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
             finish_story_result(page, route, state, account)
@@ -847,6 +851,8 @@ def follow_checklist(page, route, state, account):
         rows = read_story_controls(page, wait_all_choices=False)
         action_rows = [row for row in rows if row['tag'] == 'LABEL']
         result_rows = [row for row in story_control_snapshot(page, result) if row['painted']]
+        if rechecking_open_menu and result_rows:
+            raise StoryPositionError('The open story no longer shows the menu sent for review')
         if result_rows:
             if replay and not attempt:
                 raise StoryPositionError(foreign_story)
@@ -858,6 +864,8 @@ def follow_checklist(page, route, state, account):
             controls = {normalized(label) for label in (*ENTRY, 'Continue')}
             action_rows = [row for row in rows if normalized(row['text']) not in controls]
         if not action_rows:
+            if rechecking_open_menu:
+                raise StoryPositionError('The open story no longer shows the menu sent for review')
             onward = [row for row in rows if normalized(row['text']) in
                       {normalized(label) for label in (*ENTRY, 'Continue')}]
             max_onward = 3 if index is not None and index == len(stages(plan)) else 12
@@ -968,15 +976,20 @@ def follow_checklist(page, route, state, account):
             raise StoryPositionError('Unexpected choice after the supported tree ending')
         stage = route_stages[index]
         review = None
-        try:
-            selection = select_stage(stage, plan, labels)
-        except StoryPositionError as error:
-            if not replay or not attempt:
-                raise
+        saved_review = state.get('route_review', {})
+        if replay and attempt and type(saved_review.get('answer')) is int:
             selection = emailed_selection(state, account, attempt, stage, labels)
             if selection is None:
+                error = StoryPositionError('The current menu differs from the menu approved by email')
+                raise ChoiceReviewRequired(error, attempt, stage, labels)
+            review = saved_review
+        else:
+            try:
+                selection = select_stage(stage, plan, labels)
+            except StoryPositionError as error:
+                if not replay or not attempt:
+                    raise
                 raise ChoiceReviewRequired(error, attempt, stage, labels) from None
-            review = state['route_review']
         if stage == 'cadet' and plan[-1] == 'bigger' and not assessment_submitted:
             accepted = attempt['accepted'] if attempt else []
             if not (accepted and accepted[-1]['stage'] == 'assess'
@@ -1020,6 +1033,7 @@ def follow_checklist(page, route, state, account):
             if review:
                 state.pop('route_review')
             save_state(STATE, state)
+        rechecking_open_menu = False
         index += 1
     raise StoryPositionError('Story exceeded its supported continuation limit')
 
@@ -1220,7 +1234,7 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
     if state.get('checklist_replay'):
         review = new_review(state, account, reason, details, choice_review)
         state['route_review'] = review
-        attachment = save_failure_screenshot(page, account)
+        attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:
             review['attachment'] = attachment
             record['last_error_screenshot'] = attachment
@@ -1278,6 +1292,79 @@ def remind_protected_pauses(state, accounts, now):
                 'The account is still paused at a protected choice.\n\n' + record.get('notification_details', ''))
         queue_account_notification(state, account, 'Dragonkind protected choice is still paused', body)
     return waiting
+
+
+def wait_for_reply_with_browser(page, route, state, account):
+    """Stop in place while a live review is pending. The scheduler owns a lost session."""
+    from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+
+    review = state.get('route_review')
+    if not review or review['account'] != account or page.is_closed():
+        return False
+    navigated = False
+
+    def record_navigation(frame):
+        nonlocal navigated
+        if frame == page.main_frame:
+            navigated = True
+
+    page.on('framenavigated', record_navigation)
+    print(f'Waiting for an email reply with the browser session open for {account}.', flush=True)
+    try:
+        while not page.is_closed():
+            now = time.time()
+            if review.get('stage') == 'post_tree' and not navigated:
+                group = tree_choice_group(page, story_control_snapshot(page))
+                try:
+                    snapshot = checkpoint_snapshot(page, group)
+                    options = snapshot['options']
+                    if len(options) > 2 or shadow(option['text'] for option in options):
+                        history = StoryOptionHistory(STATE.with_name('story-options.json'))
+                        check_tree_checkpoint(page, state, account, 'initial', initial_snapshot=snapshot,
+                                              record_options=lambda labels: history.record(
+                                                  'post_tree', route_key(review['route']), labels))
+                finally:
+                    if group is not None:
+                        group.dispose()
+            poll_route_review(state, review, now)
+            if page.is_closed():
+                break
+            if review.get('answer') is not None:
+                if not navigated:
+                    return True
+                break
+            retry_pending_notifications(state, route['accounts'])
+            remind_protected_pauses(state, route['accounts'], now)
+            try:
+                page.wait_for_event('close', timeout=REVIEW_POLL_SECONDS * 1000)
+            except BrowserTimeout:
+                continue
+    except BrowserError:
+        pass  # A closed or crashed browser cannot be resumed in place.
+    finally:
+        page.remove_listener('framenavigated', record_navigation)
+    print(f'The live review page became unavailable for {account}; the saved review is still in effect.', flush=True)
+    return False
+
+
+def report_play_failure(page, route, state, account, error, phase, story_started):
+    record = state['accounts'][account]
+    try:
+        key, inspect = ('story_diagnostic', story_page_status) if story_started else ('login_diagnostic', login_page_status)
+        record[key] = inspect(page)
+        print(f'{key}: ' + json.dumps(record[key]), flush=True)
+    except Exception:
+        pass
+    # Uncontrolled exception text can include sensitive DOM/input values.
+    detail = f'{type(error).__name__}; {error}' if isinstance(error, (LoginRequestRejected, StoryPositionError)) else type(error).__name__
+    reason = f'Failure while {phase} ({detail})'
+    checks = record.get('tree_checkpoint_checks', [])
+    details, choices = story_failure_details(state, account) if story_started else ('', [])
+    if checks:
+        details += '\n\n' + tree_report_details(account, checks, f'FAILED: {reason}')
+    handle_account_failure(state, account, reason, page, details=details or None,
+                           configured_accounts=route['accounts'], choices=choices,
+                           choice_review=error if isinstance(error, ChoiceReviewRequired) else None)
 
 
 def play(browser, route, state, account, restart_browser=None):
@@ -1338,7 +1425,19 @@ def play(browser, route, state, account, restart_browser=None):
         record['death_screen_seen'] = False
         story_started = True
         phase = 'following the story route'
-        follow_checklist(page, route, state, account)
+        rechecking_open_menu = False
+        while True:
+            try:
+                follow_checklist(page, route, state, account, rechecking_open_menu=rechecking_open_menu)
+                return
+            except ChoiceReviewRequired as error:
+                report_play_failure(page, route, state, account, error, phase, story_started)
+                if not wait_for_reply_with_browser(page, route, state, account) or account_deadline(record) > time.time():
+                    return
+                record['status'] = 'active'
+                save_state(STATE, state)
+                print(f'Rechecking the open story after the email reply for {account}.', flush=True)
+                rechecking_open_menu = True
     except TreeCheckpointReview as error:
         if state.get('route_review', {}).get('account') == account:
             state.pop('route_review')
@@ -1347,22 +1446,8 @@ def play(browser, route, state, account, restart_browser=None):
         alert(state, account, str(error), page, global_pause=False,
               details=details, preserve_animations=True)
     except Exception as error:
-        try:
-            key, inspect = ('story_diagnostic', story_page_status) if story_started else ('login_diagnostic', login_page_status)
-            record[key] = inspect(page)
-            print(f'{key}: ' + json.dumps(record[key]), flush=True)
-        except Exception:
-            pass
-        # Exception text can include sensitive DOM/input values; retain only its class.
-        detail = f'{type(error).__name__}; {error}' if isinstance(error, (LoginRequestRejected, StoryPositionError)) else type(error).__name__
-        reason = f'Failure while {phase} ({detail})'
-        checks = record.get('tree_checkpoint_checks', [])
-        details, choices = story_failure_details(state, account) if story_started else ('', [])
-        if checks:
-            details += '\n\n' + tree_report_details(account, checks, f'RETRY SCHEDULED: {reason}')
-        handle_account_failure(state, account, reason, page, details=details or None,
-                               configured_accounts=route['accounts'], choices=choices,
-                               choice_review=error if isinstance(error, ChoiceReviewRequired) else None)
+        report_play_failure(page, route, state, account, error, phase, story_started)
+        wait_for_reply_with_browser(page, route, state, account)
     finally:
         context.close()
 
@@ -1425,8 +1510,11 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     for account in active_accounts:
         record = state['accounts'].get(account, {})
         if record.get('status') in ('active', 'logging_out'):
-            handle_account_failure(state, account, 'Interrupted run; retry after checking the site',
-                                   configured_accounts=active_accounts)
+            if state.get('route_review', {}).get('account') == account:
+                record['status'] = 'retry_wait'
+            else:
+                handle_account_failure(state, account, 'Interrupted run; retry after checking the site',
+                                       configured_accounts=active_accounts)
         elif record.get('status') == 'paused' and retryable_failure(record):
             handle_account_failure(state, account, record['reason'], configured_accounts=active_accounts)
     refresh_global_pause(state, active_accounts)
@@ -1448,7 +1536,7 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
         if review:
             poll_route_review(state, review, now)
             if review.get('answer') is None:
-                time.sleep(60)
+                time.sleep(REVIEW_POLL_SECONDS)
                 continue
             pending_accounts = [review['account']]
         else:
