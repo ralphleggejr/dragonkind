@@ -3,7 +3,7 @@ import re
 from itertools import product
 from uuid import uuid4
 
-from .core import StoryPositionError, normalized
+from .core import StoryPositionError, normalized, shadow
 
 
 COMPANIES = ('alone', 'one', 'two', 'one-leave', 'two-leave')
@@ -43,6 +43,7 @@ CHOICES = {
         ('Help your squadmate',),
         ('Lower eyes and face it',),
         ('Lower eyes and hold still', 'Lower your eyes and hold still'),
+        ('Back away with eyes down',),
         ('Lower your eyes',),
     ),
     'after_sighting': ('Head deeper into the forest',),
@@ -104,6 +105,7 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
 
     (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:one )?squadmate",
      r'\1 with squadmate'),
+    (r"follow (?:one )?squadmate (east|west)", r'\1 with squadmate'),
     # Both companion counts can have the same menu wording. The accepted
     # company choice carries the count when the direction label says "them".
     (r"(?:convince|persuade) them to (?:head|go|walk|travel) (east|west)(?: instead)?", r'\1 together'),
@@ -114,6 +116,7 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
     (r"(?:(?:head|go|walk|travel) )?(east|west) together", r'\1 together'),
     (r"(?:(?:head|go|walk|travel|set out) )?(east|west) (?:with|alongside) (?:(?:two )?squadmates|squad)",
      r'\1 with squadmates'),
+    (r"follow (?:(?:two )?squadmates|squad) (east|west)", r'\1 with squadmates'),
     (r"(?:(?:head|go|walk|travel|set out) )?east(?: toward| following) roar|follow roar east", 'east toward roar'),
     (r"(?:(?:head|go|walk|travel|set out) )?west(?: toward| following) (?:scent|smell)|follow (?:scent|smell) west", 'west toward scent'),
 
@@ -122,6 +125,7 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
      'lower eyes and retreat'),
     (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: (?:in respect|respectfully) and (?:back away|step back)"
      r"| and respectfully (?:back away|step back))", 'lower eyes and retreat'),
+    (r"(?:back away|step back|retreat) with eyes (?:down|lowered)", 'back away with eyes down'),
     (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold|stand) ground", 'lower eyes and hold ground'),
     (r"(?:hold|stand) ground (?:and (?:lower eyes|lower gaze|avert gaze)"
      r"|while (?:lowering eyes|lowering gaze|averting gaze))", 'lower eyes and hold ground'),
@@ -216,6 +220,68 @@ def select_stage(stage, route, labels):
     return matches[0]
 
 
+def confirms_route_action(stage, route, label):
+    company, direction, cadet = route
+    if stage == 'company':
+        party = company.split('-')[0]
+        pattern = {'alone': r'\b(?:alone|solo|on (?:your )?own)\b',
+                   'one': r'\b(?:one|a single|1)\b.*\b(?:squadmate|companion)\b',
+                   'two': r'\b(?:two|both|2)\b.*\b(?:squadmates|companions)\b'}[party]
+        return bool(re.search(pattern, label))
+    if stage == 'direction':
+        east, west = r'\b(?:east|sunrise)\b', r'\b(?:west|sunset)\b'
+        wanted, opposite = (east, west) if direction == 'east' else (west, east)
+        companion = r'\b(?:squadmates?|squad|companions?|them|together)\b'
+        action = r'\b(?:head|go|walk|travel|follow|turn|continue|lead|convince|persuade|talk|move|set out)\b'
+        return (bool(re.search(wanted, label)) and bool(re.search(action, label)) and not re.search(opposite, label)
+                and bool(re.search(companion, label)) == (company in ('one', 'two')))
+    if stage == 'cadet':
+        if cadet == 'bigger' and re.search(r'\b(?:ignore|disregard)\b.*\bdagger\b', label):
+            return True
+        target = r'(?:smaller|little)' if cadet == 'smaller' else r'(?:bigger|larger)'
+        action = r'(?:charge|rush|engage|attack|take on|fight|confront|strike|target)'
+        return bool(re.search(rf'\b{action}\b.*\b{target} (?:cadet|bully|opponent)\b', label))
+    pattern = {
+        'departure': r'\b(?:leave|part ways|split up|separate|on your own|go solo)\b',
+        'assess': r'\b(?:assess|size .+ up|evaluate|survey|take stock|weigh .+ options)\b',
+        'tree': r'\b(?:climb|scale|ascend)\b.*\btree\b|\btree\b.*\b(?:climb|scale|ascend)\b',
+    }.get(stage)
+    return pattern is None or bool(re.search(pattern, label))
+
+
+def reviewable_choices(stage, route, labels):
+    """Allow the owner to identify new wording without overriding a known route choice."""
+    if stage not in stages(route) or shadow(labels) or (stage == 'post_tree' and len(labels) != 2):
+        return []
+    scene = fingerprint(labels)
+    options = alternatives(stage, route)
+    if stage in ('sighting', 'bullies', 'fork', 'post_tree', 'tree_encounter'):
+        options = tuple(label for group in options for label in group)
+    recognized = story_matches(labels, options)
+    if recognized:
+        return [i + 1 for i in recognized if scene.count(scene[i]) == 1]
+    if stage in ('post_tree', 'tree_encounter'):
+        return []  # Ending evidence must match a documented branch.
+
+    incompatible = set()
+    if isinstance(CHOICES[stage], dict):
+        for values in CHOICES[stage].values():
+            incompatible.update(story_matches(labels, values))
+    guards = {
+        'company': r'\b(?:center|three|3)\b',
+        'departure': r'\b(?:east|west|center|stay|together)\b',
+        'direction': r'\b(?:center|north|south|leave|without)\b',
+        'assess': r'\b(?:charge|rush|attack|engage|ignore|flee|run away)\b',
+        'cadet': r'\b(?:bigger|larger)\b' if route[2] == 'smaller' else r'\b(?:smaller|little)\b',
+        'tree': r'\b(?:valley|vale|climb down|away from)\b',
+    }
+    return [i + 1 for i, label in enumerate(scene)
+            if label and scene.count(label) == 1 and i not in incompatible
+            and not re.search(r"\b(?:do not|don't|avoid)\b", label)
+            and not re.search(guards.get(stage, r'(?!)'), label)
+            and confirms_route_action(stage, route, label)]
+
+
 def start_attempt(record, plan=None, replay_id=None):
     plan = next_route(record) if plan is None else plan
     attempt = {'id': uuid4().hex, 'route': list(plan), 'accepted': []}
@@ -225,8 +291,11 @@ def start_attempt(record, plan=None, replay_id=None):
     return attempt
 
 
-def accept_choice(attempt, stage, label):
-    attempt['accepted'].append({'stage': stage, 'label': label})
+def accept_choice(attempt, stage, label, review=None):
+    entry = {'stage': stage, 'label': label}
+    if review:
+        entry['email_review'] = {'id': review['token'], 'route': review['route'], 'options': review['options']}
+    attempt['accepted'].append(entry)
     attempt.pop('pending', None)
 
 
@@ -247,12 +316,24 @@ def accepted_progress_index(route, accepted):
             index += 1
         if index >= len(expected) or entry['stage'] != expected[index]:
             return None
-        try:
-            select_stage(entry['stage'], route, [entry['label']])
-        except StoryPositionError:
+        if not accepted_label_matches(entry, route):
             return None
         index += 1
     return index
+
+
+def accepted_label_matches(entry, route):
+    stage, label = entry['stage'], entry['label']
+    try:
+        select_stage(stage, route, [label])
+    except StoryPositionError:
+        review = entry.get('email_review', {})
+        options = review.get('options', [])
+        return (review.get('route') == list(route)
+                and bool(re.fullmatch(r'[a-f0-9]{32}', review.get('id', '')))
+                and any(normalized(options[i - 1]) == normalized(label)
+                        for i in reviewable_choices(stage, route, options)))
+    return True
 
 
 def accepted_progress_matches(route, accepted):

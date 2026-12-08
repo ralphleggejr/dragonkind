@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dragonbot.__main__ import handle_account_failure, retry_pending_notifications, run_scheduler
+from dragonbot.__main__ import handle_account_failure, poll_route_review, retry_pending_notifications, run_scheduler
 from dragonbot.core import load_state
 from dragonbot.retries import (clear_retry_after_success, protected_pause, retryable_failure, schedule_retry)
 from dragonbot.runtime import account_deadline, next_attempt
@@ -158,6 +158,60 @@ class AutomaticRetries(unittest.TestCase):
                 self.assertEqual(played, [('failed', 1000), ('remaining', 1000), ('failed', 1300)])
                 mail.assert_called_once()
                 self.assertIn('error; retry scheduled', mail.call_args.args[0])
+
+    def test_nine_account_replay_waits_and_reminds_before_retrying_the_failed_account(self):
+        accounts = [f'acct{index}@example.com' for index in range(9)]
+        played, now = [], [1000]
+        def attempt(engine, route, saved, account, headless):
+            played.append((account, now[0]))
+            if len(played) == 1:
+                raise IMAP4.abort('fixture disconnect')
+            self.assertEqual(saved['route_review']['answer'], 'retry')
+            saved['accounts'][account].update(status='cooldown', next_run=20000)
+        def wait(seconds):
+            if len(played) == 2:
+                raise StopIteration
+            now[0] += seconds
+        def reply(token, sender, option_count, notice_count):
+            return 'retry' if now[0] >= 4660 else None
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.configuration', return_value={'accounts': accounts}), \
+                 patch('dragonbot.__main__.time.time', side_effect=lambda: now[0]), \
+                 patch('dragonbot.__main__.time.sleep', side_effect=wait), \
+                 patch('playwright.sync_api.sync_playwright'), \
+                 patch('dragonbot.__main__.run_account', side_effect=attempt), \
+                 patch('dragonbot.__main__.read_review_reply', side_effect=reply), \
+                 patch('dragonbot.__main__.notify') as mail:
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+                self.assertEqual(played, [(accounts[0], 1000), (accounts[0], 4660)])
+                self.assertEqual(mail.call_count, 2)
+                self.assertEqual(mail.call_args_list[0].args, mail.call_args_list[1].args)
+                self.assertNotEqual(mail.call_args_list[0].kwargs['message_id'], mail.call_args_list[1].kwargs['message_id'])
+                self.assertEqual(load_state(path)['checklist_replay']['row'], 0)
+
+    def test_review_notice_delivery_retries_without_shortening_site_cooldown(self):
+        state = {'accounts': {'a': {'next_run': 20000}}, 'global_pause': False,
+                 'checklist_replay': {'id': 'fixture', 'row': 8}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.read_review_reply', return_value='retry'), \
+                 patch('dragonbot.__main__.notify', side_effect=[OSError(), None]) as mail:
+                handle_account_failure(state, 'a', REASON)
+                state = load_state(path)
+                review = state['route_review']
+                poll_route_review(state, review, 1299)
+                mail.assert_called_once()
+                poll_route_review(state, review, 1300)
+                self.assertEqual(mail.call_count, 2)
+                poll_route_review(state, review, 1400)
+                self.assertEqual(review['answer'], 'retry')
+                self.assertEqual(account_deadline(state['accounts']['a']), 20000)
 
 
 if __name__ == '__main__':

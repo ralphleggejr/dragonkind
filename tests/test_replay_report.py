@@ -50,7 +50,7 @@ class ReplayReport(unittest.TestCase):
         return finish_verified_row(self.state, self.path, self.notify, RECIPIENT, 60, now)
 
     def test_reports_every_account_and_opens_next_row_after_sending(self):
-        first, second = ACCOUNTS[:2]
+        second = ACCOUNTS[1]
         self.state['accounts'][second]['checklist_completed'][ROUTE] = replay_credit(
             second, 'spicy_tree_red')
 
@@ -68,12 +68,13 @@ class ReplayReport(unittest.TestCase):
         subject, body = self.notify.call_args.args
         self.assertIn('row 1 of 20', subject)
         self.assertIn(ROUTE, subject)
-        self.assertIn('All 9 required accounts verified.', body)
         self.assertEqual(self.notify.call_args.kwargs, {'recipient': RECIPIENT})
-        for value in (first, second, 'Assessment (Pause to assess', 'Initial direction (Head east',
-                      'Cadet choice (Engage the smaller cadet)', 'Verified tree ending (twin greens)',
-                      'Verified tree ending (red below the tree)', 'Cooldown verified', 'site countdown'):
-            self.assertIn(value, body)
+        lines = body.splitlines()
+        self.assertEqual(lines[:2], ['Verified 9/9 accounts for this route.', ''])
+        self.assertEqual(len(lines[2:]), len(ACCOUNTS))
+        for account, line in zip(ACCOUNTS, lines[2:]):
+            ending = 'red below the tree' if account == second else 'twin greens'
+            self.assertEqual(line, f'[x] {account} — {ending}, cooldown verified')
         self.assertFalse(self.report())
         self.notify.assert_called_once()
 

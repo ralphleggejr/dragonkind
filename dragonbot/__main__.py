@@ -11,12 +11,14 @@ from .core import load_state, save_state, shadow, login_request_summary, refresh
 from .mail import highwater, inbox, notify, wait_code
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
 from .story_options import StoryOptionHistory
-from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_progress_index,
-    accepted_route_is_complete, award_completion, fingerprint, next_route, route_key, select_stage,
+from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_label_matches, accepted_progress_index,
+    accepted_route_is_complete, award_completion, fingerprint, next_route, reviewable_choices, route_key, select_stage,
     stages, start_attempt, story_matches, story_stage_for_menu)
 from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
     replay_route, resume_archived_story)
 from .replay_report import finish_verified_row, verified_row_credit
+from .review import ChoiceReviewRequired, REMINDER_SECONDS, new_review, review_body
+from .review_mail import read_review_reply, review_message_id
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
 from .checkpoint_images import (ScreenshotEvidenceError, image_root,
@@ -758,6 +760,8 @@ def finish_story_result(page, route, state, account, result=None):
     """Reach Rotunda through the observed result before committing any credit."""
     record = state['accounts'][account]
     attempt = record.get('checklist_attempt')
+    replay = state.get('checklist_replay')
+    assigned_attempt = replay and attempt_matches_replay(attempt, replay, replay_route(replay))
     if (attempt and not attempt.get('pending')
             and accepted_route_is_complete(attempt['route'], attempt['accepted'])):
         attempt['tree_ending_verified'] = True
@@ -776,6 +780,8 @@ def finish_story_result(page, route, state, account, result=None):
             page, route, state, account, 'after_confirmed_death'))
     record.update(status='cooldown', step=0)
     save_state(STATE, state)
+    if assigned_attempt and not verified_row_credit(record, replay_route(replay), replay['id']):
+        raise StoryPositionError('The story ended before the assigned route and tree ending were verified')
 
 
 def resumed_stage(plan, labels):
@@ -789,6 +795,20 @@ def resumed_stage(plan, labels):
     if len(matches) != 1:
         raise StoryPositionError('Cannot uniquely identify the resumed story choice')
     return matches[0]
+
+
+def emailed_selection(state, account, attempt, stage, labels):
+    review = state.get('route_review', {})
+    answer = review.get('answer')
+    replay = state['checklist_replay']
+    if (type(answer) is not int or answer not in review['allowed'] or review['account'] != account
+            or review['replay_id'] != replay['id'] or review['row'] != replay['row']
+            or review['attempt_id'] != attempt['id'] or review['route'] != attempt['route']
+            or review['stage'] != stage or sorted(fingerprint(review['options'])) != sorted(fingerprint(labels))):
+        return None
+    approved = normalized(review['options'][answer - 1])
+    return next((i - 1 for i in reviewable_choices(stage, attempt['route'], labels)
+                 if normalized(labels[i - 1]) == approved), None)
 
 
 def follow_checklist(page, route, state, account):
@@ -947,11 +967,20 @@ def follow_checklist(page, route, state, account):
         if index >= len(route_stages):
             raise StoryPositionError('Unexpected choice after the supported tree ending')
         stage = route_stages[index]
-        selection = select_stage(stage, plan, labels)
+        review = None
+        try:
+            selection = select_stage(stage, plan, labels)
+        except StoryPositionError as error:
+            if not replay or not attempt:
+                raise
+            selection = emailed_selection(state, account, attempt, stage, labels)
+            if selection is None:
+                raise ChoiceReviewRequired(error, attempt, stage, labels) from None
+            review = state['route_review']
         if stage == 'cadet' and plan[-1] == 'bigger' and not assessment_submitted:
             accepted = attempt['accepted'] if attempt else []
             if not (accepted and accepted[-1]['stage'] == 'assess'
-                    and story_matches([accepted[-1]['label']], CHOICES['assess'])):
+                    and accepted_label_matches(accepted[-1], plan)):
                 raise StoryPositionError('The bigger-cadet choice requires an accepted assessment')
         label = labels[selection]
         record['step'] = index
@@ -960,21 +989,36 @@ def follow_checklist(page, route, state, account):
         target = story_controls(page).nth(rows[selection]['index'])
 
         def before_action(action):
-            if attempt and (action == 'before submission' or rows[selection]['tag'] != 'LABEL'):
-                attempt['pending'] = {'stage': stage, 'options': scene}
-                save_state(STATE, state)
             if checkpoint:
                 check_tree_checkpoint(page, state, account, action, expected=expected,
                                       record_options=record_tree_options)
             elif rows[selection]['tag'] == 'LABEL':
                 wait_choice_options(page, target)
+            if review:
+                live_group = tree_choice_group(page, [rows[selection]])
+                try:
+                    live = checkpoint_snapshot(page, live_group)['options']
+                    live_labels = [option['text'] for option in live]
+                    if shadow(live_labels):
+                        raise TreeCheckpointReview('A story option mentions shadow')
+                    if sorted(fingerprint(live_labels)) != sorted(scene) or not all(
+                            option['enabled'] and option['painted'] for option in live):
+                        raise StoryPositionError('The approved menu changed before the choice was submitted')
+                finally:
+                    if live_group is not None:
+                        live_group.dispose()
             if normalized(target.inner_text()) != normalized(label):
                 raise StoryPositionError('The expected choice changed before clicking')
+            if attempt and (action == 'before submission' or rows[selection]['tag'] != 'LABEL'):
+                attempt['pending'] = {'stage': stage, 'options': scene}
+                save_state(STATE, state)
 
         execute_choice(page, target, before_action=before_action)
         assessment_submitted = stage == 'assess'
         if attempt:
-            accept_choice(attempt, stage, label)
+            accept_choice(attempt, stage, label, review=review)
+            if review:
+                state.pop('route_review')
             save_state(STATE, state)
         index += 1
     raise StoryPositionError('Story exceeded its supported continuation limit')
@@ -1111,15 +1155,79 @@ def story_failure_details(state, account):
     return '\n'.join(lines), [row['text'] for row in rows]
 
 
-def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None, choices=()):
+def send_route_review(state, review, now):
+    if review['next_email_at'] > now:
+        return
+    account = review['account']
+    body = review_body(review)
+    attachment = review.get('attachment')
+    if attachment:
+        try:
+            read_checkpoint_png(attachment, image_root(STATE))
+        except ScreenshotEvidenceError:
+            attachment = None
+            body += '\n\nThe saved screenshot could not be attached.'
+    token = review['token']
+    number = review.get('notice_count', 0) + 1
+    try:
+        notify(f'[Dragonkind review {token}]', body, recipient=TREE_REPORT_TO,
+               attachments=[attachment] if attachment else None, attachment_root=image_root(STATE),
+               message_id=review_message_id(token, number))
+    except Exception as error:
+        review['next_email_at'] = now + MAIL_RETRY_SECONDS
+        print(f'Route review email failed for {account} ({type(error).__name__}); email will retry.', flush=True)
+    else:
+        review['next_email_at'] = now + REMINDER_SECONDS
+        review['notice_count'] = number
+        print(f'SMTP accepted the route review email for {account}.', flush=True)
+    save_state(STATE, state)
+
+
+def poll_route_review(state, review, now):
+    if review.get('answer') is not None:
+        return
+    if not review.get('notice_count'):
+        send_route_review(state, review, now)
+        return
+    try:
+        answer = read_review_reply(review['token'], TREE_REPORT_TO, len(review['options']), review['notice_count'])
+    except Exception as error:
+        print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
+    else:
+        if answer == 'retry' or answer in review['allowed']:
+            review['answer'] = answer
+            record = state['accounts'][review['account']]
+            record['retry_at'] = max(now, record.get('next_run', 0))
+            save_state(STATE, state)
+            print(f"Accepted the route review reply for {review['account']}.", flush=True)
+            return
+    send_route_review(state, review, now)
+
+
+def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None, choices=(),
+                           choice_review=None):
     record = state['accounts'].setdefault(account, {})
     if protected_pause(record):
         alert(state, account, record.get('reason') or 'Tree checkpoint requires review', page,
               global_pause=False, details=details or tree_report_details(
                   account, record.get('tree_checkpoint_checks', []), 'PROTECTED PAUSE'))
         return
+    existing = state.get('route_review')
+    if existing and existing.get('answer') is None:
+        return
     schedule_retry(record, reason, time.time())
     refresh_global_pause(state, configured_accounts if configured_accounts is not None else list(state['accounts']))
+    if state.get('checklist_replay'):
+        review = new_review(state, account, reason, details, choice_review)
+        state['route_review'] = review
+        attachment = save_failure_screenshot(page, account)
+        if attachment:
+            review['attachment'] = attachment
+            record['last_error_screenshot'] = attachment
+        save_state(STATE, state)
+        print(f'Holding the current checklist row after a failure for {account}.', flush=True)
+        send_route_review(state, review, time.time())
+        return
     retry_time = datetime.fromtimestamp(record['retry_at']).astimezone().isoformat()
     body = (f'Account: {account}\nError: {reason}\n'
             f'Automatic retry: {retry_time}\nFailure count: {record["retry_attempts"]}\n'
@@ -1147,11 +1255,29 @@ def alert(state, account, reason, page=None, global_pause=True, details=None,
         migrate_account_notification(record, account)
     record.update(status='paused', reason=reason, notification_details=details or '',
                   pause_scope='global' if global_pause else 'account')
+    if protected_pause(record) and state.get('checklist_replay'):
+        record['protected_reminder_at'] = time.time() + REMINDER_SECONDS
     state['global_pause'] = state['global_pause'] or global_pause
     print(f'Paused {account}: {reason}. Scope: {record["pause_scope"]}.', flush=True)
     body = (f'Account: {account}\nReason: {reason}\nStep: {record.get("step", 0)}'
             + ('\n\n' + details if details else ''))
     queue_account_notification(state, account, 'Dragonkind automation paused', body, page, preserve_animations)
+
+
+def remind_protected_pauses(state, accounts, now):
+    waiting = False
+    for account in accounts:
+        record = state['accounts'].get(account, {})
+        if record.get('status') != 'paused' or not protected_pause(record):
+            continue
+        waiting = True
+        if record.get('notification_pending') or record.get('protected_reminder_at', 0) > now:
+            continue
+        record['protected_reminder_at'] = now + REMINDER_SECONDS
+        body = (f"Account: {account}\nReason: {record.get('reason', 'Protected pause')}\n"
+                'The account is still paused at a protected choice.\n\n' + record.get('notification_details', ''))
+        queue_account_notification(state, account, 'Dragonkind protected choice is still paused', body)
+    return waiting
 
 
 def play(browser, route, state, account, restart_browser=None):
@@ -1214,6 +1340,8 @@ def play(browser, route, state, account, restart_browser=None):
         phase = 'following the story route'
         follow_checklist(page, route, state, account)
     except TreeCheckpointReview as error:
+        if state.get('route_review', {}).get('account') == account:
+            state.pop('route_review')
         checks = record.get('tree_checkpoint_checks', [])
         details = tree_report_details(account, checks, f'PAUSED: {error}')
         alert(state, account, str(error), page, global_pause=False,
@@ -1233,7 +1361,8 @@ def play(browser, route, state, account, restart_browser=None):
         if checks:
             details += '\n\n' + tree_report_details(account, checks, f'RETRY SCHEDULED: {reason}')
         handle_account_failure(state, account, reason, page, details=details or None,
-                               configured_accounts=route['accounts'], choices=choices)
+                               configured_accounts=route['accounts'], choices=choices,
+                               choice_review=error if isinstance(error, ChoiceReviewRequired) else None)
     finally:
         context.close()
 
@@ -1253,6 +1382,8 @@ def run_account(playwright, route, state, account, headless=True):
         record = state.get('accounts', {}).get(account, {})
         if record.get('status') == 'cooldown':
             clear_retry_after_success(record)
+            if state.get('route_review', {}).get('account') == account:
+                state.pop('route_review')
             save_state(STATE, state)
     finally:
         if browser is not None:
@@ -1305,16 +1436,31 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     last_schedule = None
     while True:
         retry_pending_notifications(state, active_accounts)
-        finish_verified_row(state, STATE, notify, TREE_REPORT_TO, MAIL_RETRY_SECONDS, time.time())
-        pending_accounts = unverified_accounts(state, active_accounts)
+        now = time.time()
         replay = state.get('checklist_replay')
+        protected_wait = bool(replay and remind_protected_pauses(state, active_accounts, now))
+        review = state.get('route_review')
+        if review and (not replay or review['replay_id'] != replay['id'] or review['row'] != replay['row']
+                       or review['account'] not in active_accounts):
+            state.pop('route_review')
+            save_state(STATE, state)
+            review = None
+        if review:
+            poll_route_review(state, review, now)
+            if review.get('answer') is None:
+                time.sleep(60)
+                continue
+            pending_accounts = [review['account']]
+        else:
+            finish_verified_row(state, STATE, notify, TREE_REPORT_TO, MAIL_RETRY_SECONDS, now)
+            pending_accounts = unverified_accounts(state, active_accounts)
         if replay and not pending_accounts:
             # The row is complete; the next one waits for successful delivery.
             retry_at = replay.get('report_retry_at', 0)
             time.sleep(min(60, max(1, retry_at - time.time())) if retry_at else 60)
             continue
         if state['global_pause']:
-            if not notifications_pending(state, active_accounts):
+            if not (protected_wait or review or notifications_pending(state, active_accounts)):
                 print('Global pause is active. Review the emailed update or saved state.')
                 return
             print('Global pause is active; waiting to retry pending emails with browsers closed.', flush=True)
@@ -1340,15 +1486,20 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
                     if state['global_pause']:
                         print('Global pause is active; the remaining accounts have not been started. Review data/state.json.', flush=True)
                         break
+                    if state.get('route_review'):
+                        break
         if state['global_pause']:
             continue
-        pending_accounts = unverified_accounts(state, active_accounts)
+        if state.get('route_review') is not review:
+            continue  # Start the hold or resume normal scheduling with fresh state.
+        if not review:
+            pending_accounts = unverified_accounts(state, active_accounts)
         if replay and not pending_accounts:
             continue  # Verify and email this row before scheduling the next one.
         scheduled = next_attempt(state, pending_accounts, time.time())
         if scheduled is None:
-            if notifications_pending(state, active_accounts):
-                print('All accounts are paused; waiting to retry pending emails with browsers closed.', flush=True)
+            if protected_wait or review or notifications_pending(state, active_accounts):
+                print('All remaining accounts are paused; checking for review replies and pending emails.', flush=True)
                 time.sleep(60)
                 continue
             print('All remaining accounts are paused; review saved state.', flush=True)
@@ -1521,6 +1672,8 @@ def main():
                 if key in old:
                     updated[key] = old[key]
             state['accounts'][args.account] = updated
+            if state.get('route_review', {}).get('account') == args.account:
+                state.pop('route_review')
             refresh_global_pause(state, route['accounts'])
             save_state(STATE, state)
     else:

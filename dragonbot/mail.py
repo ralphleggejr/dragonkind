@@ -12,9 +12,27 @@ from .checkpoint_images import MAX_TOTAL_BYTES, ScreenshotEvidenceError, read_ch
 from pathlib import Path
 
 
+MAILBOX_LIST_PATTERN = re.compile(rb'^\(([^)]*)\) (?:NIL|"(?:\\.|[^"\\])*") (.+)$', re.IGNORECASE)
+
+
+def sent_mailbox(client):
+    status, entries = client.list()
+    if status != 'OK':
+        raise RuntimeError('Cannot list mailboxes for review replies')
+    for entry in entries:
+        description = entry[0] if isinstance(entry, tuple) else entry
+        match = MAILBOX_LIST_PATTERN.fullmatch(description) if description else None
+        if match is not None and br'\sent' in match[1].lower().split():
+            if isinstance(entry, tuple):
+                return b'"' + entry[1].replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+            return match[2]
+    raise RuntimeError('Cannot find the Sent mailbox for review replies')
+
+
 class InboxConnection:
-    def __init__(self):
-        self.client = self.connect()
+    def __init__(self, *, sent=False):
+        self.sent = sent
+        self.client = self.connect(sent=sent)
         try:
             self.uid_validity = self.validity(self.client)
         except Exception:
@@ -29,13 +47,19 @@ class InboxConnection:
             pass
 
     @classmethod
-    def connect(cls):
-        client = imaplib.IMAP4_SSL(os.environ.get('IMAP_HOST', 'imap.gmail.com'), timeout=30)
+    def connect(cls, *, sent=False):
+        client = imaplib.IMAP4_SSL(
+            os.environ.get('IMAP_HOST', 'imap.gmail.com'),
+            ssl_context=ssl.create_default_context() if sent else None,
+            timeout=30,
+        )
         try:
             client.login(os.environ['MAIL_USER'], os.environ['MAIL_PASSWORD'])
-            status, _ = client.select('INBOX', readonly=True)
+            mailbox = sent_mailbox(client) if sent else 'INBOX'
+            status, _ = client.select(mailbox, readonly=True)
             if status != 'OK':
-                raise RuntimeError('Cannot select verification inbox')
+                folder = 'Sent mailbox for review replies' if sent else 'verification inbox'
+                raise RuntimeError(f'Cannot select {folder}')
             return client
         except Exception:
             cls.discard(client)
@@ -48,7 +72,7 @@ class InboxConnection:
 
     def reconnect(self):
         self.discard(self.client)
-        replacement = self.connect()
+        replacement = self.connect(sent=self.sent)
         try:
             valid = self.uid_validity is not None and self.validity(replacement) == self.uid_validity
         except Exception:
@@ -72,8 +96,8 @@ class InboxConnection:
             self.discard(self.client)
 
 
-def inbox():
-    return InboxConnection()
+def inbox(*, sent=False):
+    return InboxConnection(sent=sent)
 
 
 def highwater(client):
@@ -117,11 +141,13 @@ def wait_code(client, after, account):
     raise RuntimeError('Timed out waiting for a matching forwarded verification email')
 
 
-def notify(subject, body, recipient=None, attachments=None, attachment_root=None):
+def notify(subject, body, recipient=None, attachments=None, attachment_root=None, message_id=None):
     message = EmailMessage()
     message['From'] = os.environ['MAIL_USER']
     message['To'] = recipient or os.environ.get('NOTIFY_TO', 'rljr.code@gmail.com')
     message['Subject'] = subject
+    if message_id is not None:
+        message['Message-ID'] = message_id
     message.set_content(body)
     total = 0
     root = Path(attachment_root) if attachment_root is not None else Path('data/checkpoint-screenshots')

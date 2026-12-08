@@ -6,20 +6,7 @@ from .core import save_state
 from .replay import REPLAY_ACCOUNT_COUNT
 
 
-COOLDOWN_SOURCES = {
-    'site_countdown': 'site countdown',
-    'visible_panel_conservative_fallback': 'visible site cooldown panel with a conservative deadline',
-}
-REPORT_CHOICES = {
-    'company': 'Company',
-    'departure': 'Companion departure',
-    'direction': 'Initial direction',
-    'assess': 'Assessment',
-    'cadet': 'Cadet choice',
-    'tree': 'Tree choice',
-    'post_tree': 'Post-tree choice',
-    'tree_encounter': 'Tree encounter',
-}
+COOLDOWN_SOURCES = {'site_countdown', 'visible_panel_conservative_fallback'}
 
 
 def cooldown_dates(evidence):
@@ -90,19 +77,10 @@ def finish_verified_row(state, path, notify, recipient, retry_seconds, now):
 
     route = route_key(plan)
     title = f'Dragonkind verified checklist row {row + 1} of {len(ROUTES)} ({route})'
-    lines = [title, f'All {len(accounts)} required accounts verified.', f"Replay {replay['id']}"]
+    lines = [f'Verified {len(accounts)}/{len(accounts)} accounts for this route.', '']
     for account, credit in credits.items():
-        lines.extend(('', f"{account} (attempt {credit['attempt_id']})"))
-        for entry in credit['accepted']:
-            if entry['stage'] in REPORT_CHOICES:
-                lines.append(f"  {REPORT_CHOICES[entry['stage']]} ({entry['label']})")
         ending = 'twin greens' if credit['ending'] == 'twin_greens' else 'red below the tree'
-        lines.append(f'  Verified tree ending ({ending})')
-        evidence = credit['cooldown_confirmation']
-        confirmed, deadline = cooldown_dates(evidence)
-        source = COOLDOWN_SOURCES[evidence['source']]
-        lines.append(f'  Cooldown verified at {confirmed.isoformat()} ({source})')
-        lines.append(f'  Cooldown deadline {deadline.isoformat()} (UTC)')
+        lines.append(f'[x] {account} — {ending}, cooldown verified')
 
     # Store the retry deadline first so a crash during SMTP cannot open the next row.
     replay['report_retry_at'] = now + retry_seconds

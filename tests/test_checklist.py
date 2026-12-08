@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from dragonbot.__main__ import confirm_account_cooldown, finish_story_result
 from dragonbot.checklist import (COMPANIES, ROUTES, accept_choice, alternatives,
-                                 next_route, route_key, select_stage, stages, start_attempt)
+                                 next_route, reviewable_choices, route_key, select_stage, stages, start_attempt)
 from dragonbot.core import StoryPositionError, load_state
 
 
@@ -69,8 +69,11 @@ class Checklist(unittest.TestCase):
             ('company', ('two', 'east', 'smaller'), 'Start Threshing with both squadmates'),
             ('departure', ('two-leave', 'east', 'smaller'), 'Leave both squadmates behind and press on alone'),
             ('direction', ('two', 'west', 'smaller'), 'Travel west alongside both squadmates'),
+            ('direction', ('one', 'west', 'smaller'), 'Follow your squadmate west'),
+            ('direction', ('two', 'east', 'smaller'), 'Follow your squad east'),
             ('direction', ROUTES[0], 'Follow the roar east'),
             ('sighting', ROUTES[0], 'Avert your gaze and respectfully back away'),
+            ('sighting', ROUTES[0], 'Back away with eyes down'),
             ('scream', ROUTES[0], 'Follow the sound of the scream'),
             ('help', ROUTES[0], 'Go to the aid of your squadmate'),
             ('assess', ROUTES[0], 'Take a moment to size up the scene before acting'),
@@ -136,6 +139,16 @@ class Checklist(unittest.TestCase):
         ):
             with self.subTest(stage=stage, labels=labels), self.assertRaises(StoryPositionError):
                 select_stage(stage, ROUTES[1], labels)
+
+    def test_email_fallback_excludes_conflicting_routes_and_protected_choices(self):
+        self.assertEqual(reviewable_choices('direction', ROUTES[0], ['West', 'Go east to the thunder']), [2])
+        self.assertEqual(reviewable_choices('direction', ROUTES[8], ['Stay put', 'Keep walking', 'Northeast']), [])
+        self.assertEqual(reviewable_choices('direction', ROUTES[8], ['Go south where the east path ends']), [])
+        self.assertEqual(reviewable_choices('assess', ROUTES[0], ['Do not assess', 'Attack the cadet', 'Draw your weapon']), [])
+        self.assertEqual(reviewable_choices('cadet', ROUTES[0], ['Leave the smaller cadet behind']), [])
+        self.assertEqual(reviewable_choices('tree', ROUTES[0], ['Continue to the valley', 'Climb down away from the tree']), [])
+        self.assertEqual(reviewable_choices('post_tree', ROUTES[0], ['Climb down slowly to pursue the shadow']), [])
+        self.assertEqual(reviewable_choices('post_tree', ROUTES[0], ['Climb down toward the orange dragon']), [])
 
     def test_near_matches_cannot_reverse_or_ambiguate_the_choice(self):
         for stage, labels in (
@@ -206,6 +219,21 @@ class Checklist(unittest.TestCase):
         self.cool()
         row = self.record['checklist_completed']['alone/east/smaller']
         self.assertEqual(row['ending'], 'spicy_tree_red')
+
+    def test_early_result_preserves_site_cooldown_and_reports_unverified_route(self):
+        from unittest.mock import Mock
+
+        self.state['checklist_replay'] = {'id': 'fixture', 'row': 0}
+        attempt = start_attempt(self.record, replay_id='fixture')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        result = Mock()
+        result.get_attribute.return_value = '/rotunda'
+        page = Mock(url='https://dragonkind.com/play')
+        with patch('dragonbot.__main__.click_transition'), patch('dragonbot.__main__.logout_from_profile'):
+            with self.assertRaisesRegex(StoryPositionError, 'ended before the assigned route'):
+                finish_story_result(page, self.route, self.state, self.account, result)
+        self.assertEqual(self.record['next_run'], 14400)
+        self.assertNotIn('checklist_completed', self.record)
 
     def test_credit_and_cooldown_survive_logout_failure_without_double_credit(self):
         from unittest.mock import Mock
