@@ -118,3 +118,15 @@ class GuideRoutes(unittest.TestCase):
             'Hold still with eyes down',
             'Protect your squadmate',
         ), 'Hold still with eyes down')
+
+    def test_squad_sighting_aliases_preserve_the_action_and_existing_preference(self):
+        plan = ('two', 'east', 'smaller')
+        for choices in (('Retreat and lower your eyes', 'Retreat and keep your eyes on it'),
+                        ('Jump behind the nearest boulder', 'Jump onto the nearest boulder')):
+            self.assert_choice('sighting', plan, choices[::-1], choices[0])
+            with self.assertRaises(StoryPositionError):
+                select_stage('sighting', plan, choices[1:])
+            brown = 'Lower your eyes and turn to face it'
+            self.assert_choice('sighting', plan, (*choices, brown), brown)
+            green = 'Hold your ground and lower your eyes'
+            self.assert_choice('sighting', plan, (*choices, green), green)

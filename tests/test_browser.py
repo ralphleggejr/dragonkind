@@ -571,6 +571,25 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(selected, [])
         self.assertEqual(emails, 1)
 
+    def test_row_nine_sighting_wording_from_mac_logs_needs_no_review_email(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        for wording in ('RETREAT AND LOWER YOUR EYES', 'JUMP BEHIND THE NEAREST BOULDER'):
+            with self.subTest(wording=wording):
+                prior_record = {}
+                attempt = start_attempt(prior_record, plan=ROUTES[8], replay_id='test-replay')
+                accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH TWO OF YOUR SQUADMATES')
+                accept_choice(attempt, 'direction', 'GO EAST WITH YOUR SQUAD')
+                state, _, selected, emails = self.exercise_latest_recording(
+                    resumed=True, resume_scene=4, prior_record=prior_record, with_two=True,
+                    replay_row=8, unknown_resume=wording)
+                self.assertEqual(emails, 0)
+                self.assertEqual(selected[0], wording)
+                credit = verified_row_credit(state['accounts'][ROUTE['accounts'][0]], ROUTES[8], 'test-replay')
+                self.assertIsNotNone(credit)
+                self.assertEqual(credit['accepted'][2], {'stage': 'sighting', 'label': wording})
+
     def test_verified_replay_finishes_archived_companion_route_before_row_one(self):
         from dragonbot.checklist import ROUTES, accept_choice, start_attempt
 

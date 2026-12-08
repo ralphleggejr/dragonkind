@@ -43,6 +43,7 @@ CHOICES = {
         ('Help your squadmate',),
         ('Lower eyes and face it',),
         ('Lower eyes and hold still', 'Lower your eyes and hold still'),
+        ('Retreat and lower your eyes',),
         ('Back away with eyes down',),
         ('Lower your eyes',),
     ),
@@ -123,6 +124,8 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
     # Bare "back away" also appears as a different response on a green scene.
     (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: in respect| respectfully)? and (?:respectfully )?(?:retreat|withdraw)",
      'lower eyes and retreat'),
+    (r"(?:retreat|withdraw) and (?:lower eyes|lower gaze|avert gaze|look down)(?: in respect| respectfully)?",
+     'retreat and lower eyes'),
     (r"(?:lower eyes|lower gaze|avert gaze|look down)(?: (?:in respect|respectfully) and (?:back away|step back)"
      r"| and respectfully (?:back away|step back))", 'lower eyes and retreat'),
     (r"(?:back away|step back|retreat) with eyes (?:down|lowered)", 'back away with eyes down'),
@@ -133,6 +136,7 @@ ACTION_WORDING = tuple((re.compile(pattern), action) for pattern, action in (
     (r"(?:lower eyes|lower gaze|avert gaze) and (?:hold still|stay still|stay motionless)"
      r"|(?:hold still|stay still|stay motionless) with eyes down", 'lower eyes and hold still'),
     (r"(?:lower eyes|lower gaze|avert gaze) (?:in respect|respectfully)", 'lower eyes in respect'),
+    (r"jump behind (?:(?:nearest|closest) )?boulder", 'jump behind boulder'),
     (r"(?:head|go|venture|continue) deeper into (?:forest|woods)", 'head deeper into forest'),
     (r"investigate (?:sound of )?scream|follow (?:sound of )?scream", 'investigate scream'),
     (r"(?:help|aid|go to aid of) squadmate", 'help squadmate'),
