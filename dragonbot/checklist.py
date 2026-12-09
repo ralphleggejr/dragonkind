@@ -40,7 +40,7 @@ CHOICES = {
         ('Lower your eyes and hold your ground', 'Lower eyes & hold ground'),
         ('Lower your eyes and hold your position', 'Lower eyes & hold position'),
         ('Jump behind the boulder',),
-        ('Help your squadmate',),
+        ('Help your squadmate', 'Help your squadmate up'),
         ('Lower eyes and face it',),
         ('Lower eyes and hold still', 'Lower your eyes and hold still'),
         ('Retreat and lower your eyes',),

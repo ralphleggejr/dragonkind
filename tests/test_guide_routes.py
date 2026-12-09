@@ -130,3 +130,13 @@ class GuideRoutes(unittest.TestCase):
             self.assert_choice('sighting', plan, (*choices, brown), brown)
             green = 'Hold your ground and lower your eyes'
             self.assert_choice('sighting', plan, (*choices, green), green)
+
+    def test_brown_sighting_with_two_squadmates_helps_the_squadmate(self):
+        plan = ('two', 'west', 'smaller')
+        unsafe = ('STAND ON YOUR OWN', 'STAY COMPLETELY STILL')
+        help_choice = 'HELP YOUR SQUADMATE UP'
+        self.assert_choice('sighting', plan, (*unsafe, help_choice), help_choice)
+        with self.assertRaises(StoryPositionError):
+            select_stage('sighting', plan, unsafe)
+        with self.assertRaises(StoryPositionError):
+            select_stage('help', plan, (help_choice,))

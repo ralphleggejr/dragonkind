@@ -398,6 +398,8 @@ class BrowserFlow(unittest.TestCase):
                     let options=[label, 'Another choice'];
                     if(label==='HOLD YOUR GROUND AND LOWER YOUR EYES') options=[
                         label, 'LOWER YOUR EYES AND BACK AWAY', 'LUNGE TOWARD YOUR SQUADMATE TO PROTECT THEM'];
+                    if(label==='HELP YOUR SQUADMATE UP') options=[
+                        'STAY COMPLETELY STILL', label, 'STAND ON YOUR OWN'];
                     if(label==='GO EAST WITH YOUR SQUAD') options=[
                         'CONVINCE THEM TO HEAD WEST INSTEAD', label, 'LEAVE YOUR SQUADMATES'];
                     if(label==='CONVINCE THEM TO HEAD EAST INSTEAD') options=[
@@ -589,6 +591,23 @@ class BrowserFlow(unittest.TestCase):
                 credit = verified_row_credit(state['accounts'][ROUTE['accounts'][0]], ROUTES[8], 'test-replay')
                 self.assertIsNotNone(credit)
                 self.assertEqual(credit['accepted'][2], {'stage': 'sighting', 'label': wording})
+
+    def test_row_eleven_brown_sighting_continues_without_a_review_email(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        prior_record = {}
+        plan = ROUTES[10]
+        attempt = start_attempt(prior_record, plan=plan, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'ENTER THE VALLEY WITH TWO OF YOUR SQUADMATES')
+        accept_choice(attempt, 'direction', 'CONVINCE THEM TO HEAD WEST INSTEAD')
+        state, _, selected, emails = self.exercise_latest_recording(
+            resumed=True, resume_scene=4, prior_record=prior_record, with_two=True,
+            replay_row=10, unknown_resume='HELP YOUR SQUADMATE UP')
+        self.assertEqual(selected[0], 'HELP YOUR SQUADMATE UP')
+        self.assertEqual(emails, 0)
+        self.assertNotIn('route_review', state)
+        self.assertIsNotNone(verified_row_credit(state['accounts'][ROUTE['accounts'][0]], plan, 'test-replay'))
 
     def test_verified_replay_finishes_archived_companion_route_before_row_one(self):
         from dragonbot.checklist import ROUTES, accept_choice, start_attempt
