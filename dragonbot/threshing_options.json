@@ -1,0 +1,1890 @@
+{
+  "schema_version": 1,
+  "source": {
+    "file": "Threshing Options-2.pdf",
+    "page": 1,
+    "sha256": "e59e765cbd343048b049c8532101e5ba461106583107949d430c21d5bf38dccf"
+  },
+  "notes": [
+    "The diagram describes work in progress, with missing encounters and potentially incorrect outcomes.",
+    "The diagram reports a 10% chaos mechanic and warns its percentages are based on limited reports and do not account for prior choices.",
+    "The checklist_choices section records approved matching rules. A reference uses the named scene choice and any live label aliases attached to it.",
+    "Rendered diagram arrows were used for the company, departure, and direction branches and for each first-sighting outcome.",
+    "Direction choices lead to a chance draw from the listed sighting pair. The chart supplies percentages only for the three Alone directions.",
+    "The Enter Threshing overview proceeds to the Scream Encounter after the first sighting. Within the sighting pool, arrows directly connect choices to their labelled outcomes. The survival links to the scream scene express the continuation shown in the overview.",
+    "The adjacent note reports mixed outcomes for pale options, limited data for companion runs, and a possible interaction with the reported 10% randomness. Question-mark percentages remain estimates.",
+    "The PDF labels Investigate the scream and Help them as Black Dragon Gates. It describes these gates as mandatory for a chance at the Shadow or black dragon.",
+    "The Bully Encounter aftermath, leaving the Bully Encounter, and all Injured Cadet Encounter choices lead through ‘Walk for an hour – Get pricked by a thorn’. The PDF says, ‘You cannot bond a dragon before this screen. Any dragon encounter after this screen may result in a bond.’",
+    "The PDF calls the optimized Blue Dragon recipes precise and says deviations prevent the unlock criteria from triggering. The percentages are reported encounter rates.",
+    "The Shadow graph enters Black Dragon Encounter after “Head South and hope”, returns to Green Dragon Bonding Encounter after “Head back for Greens”, and enters Red Dragon Bonding Encounter (Valley) after “Explore other dragons”. The ordinary valley route also joins the red valley encounter.",
+    "The labels “Mud Fight!”, “Dragon Speaks”, and “Possibly unknown decision or chance mechanic” are transition boxes and may represent prompts rather than selectable options. The orange unknown-mechanic box is annotated 20% and also has a direct Incinerated outcome with no selectable label.",
+    "The blue-chart percentages and outcomes reflect documented experiences without accounting for preceding decisions. Most options outside the highlighted blue path have very limited data, often fewer than three records."
+  ],
+  "checklist_choices": {
+    "company": {
+      "alone": [
+        "Enter the valley alone",
+        {
+          "scene": "enter_threshing",
+          "label": "Alone"
+        }
+      ],
+      "one": [
+        "Enter with one of your squadmates",
+        {
+          "scene": "enter_threshing",
+          "label": "One Squadmate"
+        },
+        "Enter the valley with one of your squadmates"
+      ],
+      "two": [
+        "Enter with two of your squadmates",
+        {
+          "scene": "enter_threshing",
+          "label": "Two Squadmates"
+        },
+        "Enter the valley with two of your squadmates"
+      ]
+    },
+    "departure": {
+      "one-leave": [
+        "Leave your squadmate and continue alone",
+        {
+          "scene": "one_squadmate_direction",
+          "label": "Leave your squadmate"
+        },
+        "Leave one squadmate"
+      ],
+      "two-leave": [
+        "Leave your squadmates and continue alone",
+        {
+          "scene": "two_squadmates_direction",
+          "label": "Leave your squadmates"
+        },
+        "Leave your squadmate"
+      ]
+    },
+    "direction": {
+      "east": [
+        "Head east toward the roar",
+        {
+          "scene": "alone_direction",
+          "label": "East towards the roar"
+        }
+      ],
+      "west": [
+        "Head west toward the scent",
+        {
+          "scene": "alone_direction",
+          "label": "West towards the scent"
+        }
+      ],
+      "one-east": [
+        "Head east with your squadmate",
+        "Talk them into going east"
+      ],
+      "one-west": [
+        "Head west with your squadmate",
+        "Go west together"
+      ],
+      "two-east": [
+        "Head east with your squadmates",
+        "Talk them into going east"
+      ],
+      "two-west": [
+        "Head west with your squadmates",
+        "Go west together"
+      ]
+    },
+    "sighting": [
+      [
+        "Lower your eyes and turn to face it"
+      ],
+      [
+        "Lower your eyes in respect",
+        {
+          "scene": "red_sighting_a",
+          "label": "Lower eyes in respect"
+        }
+      ],
+      [
+        "Lower your eyes in respect and retreat",
+        "Lower your eyes and retreat",
+        {
+          "scene": "orange_sighting_a",
+          "label": "Lower eyes and retreat"
+        }
+      ],
+      [
+        "Lower your eyes and hold your ground",
+        {
+          "scene": "green_sighting_a",
+          "label": "Lower eyes & hold ground"
+        }
+      ],
+      [
+        "Lower your eyes and hold your position",
+        {
+          "scene": "green_sighting_c",
+          "label": "Lower eyes & hold position"
+        }
+      ],
+      [
+        {
+          "scene": "red_sighting_c",
+          "label": "Jump behind the boulder"
+        }
+      ],
+      [
+        {
+          "scene": "brown_sighting_c",
+          "label": "Help your squadmate"
+        }
+      ],
+      [
+        {
+          "scene": "brown_sighting_a",
+          "label": "Lower eyes and face it"
+        }
+      ],
+      [
+        {
+          "scene": "brown_sighting_a",
+          "label": "Lower eyes and hold still"
+        },
+        "Lower your eyes and hold still"
+      ],
+      [
+        "Retreat and lower your eyes"
+      ],
+      [
+        "Back away with eyes down"
+      ],
+      [
+        "Lower your eyes"
+      ]
+    ],
+    "after_sighting": [
+      "Head deeper into the forest"
+    ],
+    "scream": [
+      {
+        "scene": "scream",
+        "label": "Investigate the scream"
+      }
+    ],
+    "help": [
+      "Help your squadmate",
+      {
+        "scene": "bully",
+        "label": "Help them"
+      }
+    ],
+    "assess": [
+      "Pause to assess the situation even though it may risk your squadmate's life",
+      {
+        "scene": "bully_tactics",
+        "label": "Assess the situation"
+      }
+    ],
+    "cadet": {
+      "smaller": [
+        "Engage the smaller cadet",
+        {
+          "scene": "bully_target",
+          "label": "Engage Smaller Cadet"
+        }
+      ],
+      "bigger": [
+        "Ignore the dagger",
+        "Engage the bigger cadet",
+        "Daggers or not, your squadmate is in danger, so you charge the bigger cadet",
+        {
+          "scene": "bully_target",
+          "label": "Ignore Dagger"
+        }
+      ]
+    },
+    "bullies": [
+      [
+        "Allow your squadmate to exact their own revenge",
+        {
+          "scene": "bully_aftermath",
+          "label": "Squadmate’s revenge"
+        }
+      ],
+      [
+        {
+          "scene": "bully_aftermath",
+          "label": "The Dragons will sort it"
+        }
+      ],
+      [
+        {
+          "scene": "bully_aftermath",
+          "label": "Kill the bullies yourself"
+        }
+      ]
+    ],
+    "fork": [
+      [
+        "Walk farther into the forest",
+        {
+          "scene": "fork_in_the_road",
+          "label": "Deeper into the Forest"
+        }
+      ],
+      [
+        {
+          "scene": "fork_in_the_road",
+          "label": "East"
+        }
+      ],
+      [
+        {
+          "scene": "fork_in_the_road",
+          "label": "West"
+        }
+      ]
+    ],
+    "tree": [
+      "Find the tallest tree and climb for a better view",
+      {
+        "scene": "fork_in_the_forest",
+        "label": "Climb the tallest tree"
+      }
+    ],
+    "post_tree": [
+      [
+        "Climb down slowly to pursue the green",
+        "Climb down slowly to pursue the sound",
+        {
+          "scene": "tree_descent",
+          "label": "Descend tree slowly"
+        }
+      ],
+      [
+        "Descend quickly in preparation for whatever's coming your way",
+        {
+          "scene": "tree_descent",
+          "label": "Descend tree quickly"
+        }
+      ]
+    ],
+    "tree_encounter": [
+      [
+        "Lower your eyes but keep your body neutral, letting them decide",
+        {
+          "scene": "green_dragon_bonding",
+          "label": "Stay neutral"
+        }
+      ],
+      [
+        "Jump now, and you can land on its back",
+        "Jump now and you can land on its back",
+        {
+          "scene": "red_tree_bonding",
+          "label": "Jump on its Back"
+        }
+      ]
+    ]
+  },
+  "scenes": [
+    {
+      "id": "enter_threshing",
+      "title": "Enter Threshing",
+      "prompt": "Your choice of direction results in a chance sighting from the first sighting encounter pool.",
+      "choices": [
+        {
+          "label": "One Squadmate",
+          "next": "one_squadmate_direction"
+        },
+        {
+          "label": "Two Squadmates",
+          "next": "two_squadmates_direction"
+        },
+        {
+          "label": "Alone",
+          "next": "alone_direction"
+        }
+      ]
+    },
+    {
+      "id": "one_squadmate_direction",
+      "title": "One Squadmate",
+      "choices": [
+        {
+          "label": "East towards the roar",
+          "outcome": "Green (B), Orange (B)",
+          "next": [
+            "green_sighting_b",
+            "orange_sighting_b"
+          ]
+        },
+        {
+          "label": "West towards the scent",
+          "outcome": "Red (B), Brown (B)",
+          "next": [
+            "red_sighting_b",
+            "brown_sighting_b"
+          ]
+        },
+        {
+          "label": "Leave your squadmate",
+          "outcome": "Alone",
+          "next": "alone_direction"
+        }
+      ]
+    },
+    {
+      "id": "two_squadmates_direction",
+      "title": "Two Squadmates",
+      "choices": [
+        {
+          "label": "Leave your squadmates",
+          "outcome": "Alone",
+          "next": "alone_direction"
+        },
+        {
+          "label": "East towards the roar",
+          "outcome": "Red (C), Orange (C)",
+          "next": [
+            "red_sighting_c",
+            "orange_sighting_c"
+          ]
+        },
+        {
+          "label": "West towards the scent",
+          "outcome": "Green (C), Brown (C)",
+          "next": [
+            "green_sighting_c",
+            "brown_sighting_c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alone_direction",
+      "title": "Alone",
+      "choices": [
+        {
+          "label": "East towards the roar",
+          "outcome": "Red (A) 55%, Orange (A) 45%",
+          "next": [
+            "red_sighting_a",
+            "orange_sighting_a"
+          ]
+        },
+        {
+          "label": "Towards forest center",
+          "outcome": "Red (A) 53%, Brown (A) 47%",
+          "next": [
+            "red_sighting_a",
+            "brown_sighting_a"
+          ]
+        },
+        {
+          "label": "West towards the scent",
+          "outcome": "Green (A) 48%, Brown (A) 52%",
+          "next": [
+            "green_sighting_a",
+            "brown_sighting_a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orange_sighting_a",
+      "title": "Orange Dragon Sighting (A)",
+      "prompt": "Orange dragon slinks towards you.",
+      "choices": [
+        {
+          "label": "Lower eyes and retreat",
+          "outcome": "Dragon leaves",
+          "next": "scream",
+          "aliases": [
+            "Lower your eyes in respect and retreat"
+          ]
+        },
+        {
+          "label": "Hide behind a boulder",
+          "outcome": "Dragon leaves",
+          "next": "scream",
+          "aliases": [
+            "Duck behind a boulder"
+          ]
+        },
+        {
+          "label": "Approach confidently",
+          "outcome": "Incinerated 80 / 20?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified.",
+          "aliases": [
+            "Approach with confidence"
+          ]
+        }
+      ],
+      "stage": "sighting",
+      "company": "alone"
+    },
+    {
+      "id": "red_sighting_a",
+      "title": "Red Dragon Sighting (A)",
+      "prompt": "Red dragon on the ground.",
+      "choices": [
+        {
+          "label": "Lower eyes in respect",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Hide behind a tree",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Meet its gaze",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "alone"
+    },
+    {
+      "id": "brown_sighting_a",
+      "title": "Brown Dragon Sighting (A)",
+      "prompt": "A brown dragon lands behind you.",
+      "choices": [
+        {
+          "label": "Lower eyes and face it",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Lower eyes and hold still",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Run",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "alone"
+    },
+    {
+      "id": "green_sighting_a",
+      "title": "Green Dragon Sighting (A)",
+      "prompt": "Green dragon in brambles, growling.",
+      "choices": [
+        {
+          "label": "Lower eyes & hold ground",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Drop weapon",
+          "outcome": "Dragon leaves",
+          "next": "scream"
+        },
+        {
+          "label": "Approach from left",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "alone"
+    },
+    {
+      "id": "orange_sighting_b",
+      "title": "Orange Dragon Sighting (B)",
+      "prompt": "Orange dragon lands in front of you.",
+      "choices": [
+        {
+          "label": "Lower eyes and retreat",
+          "outcome": "You alone, survive",
+          "next": "scream"
+        },
+        {
+          "label": "Hide behind a boulder",
+          "outcome": "Incinerated 50/50?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified."
+        },
+        {
+          "label": "Draw your weapon",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "one"
+    },
+    {
+      "id": "red_sighting_b",
+      "title": "Red Dragon Sighting (B)",
+      "prompt": "Red dragon stalks towards you.",
+      "choices": [
+        {
+          "label": "Lower eyes in respect",
+          "outcome": "You alone, survive",
+          "next": "scream"
+        },
+        {
+          "label": "Hide behind a tree",
+          "outcome": "Incinerated 50/50?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified."
+        },
+        {
+          "label": "Meet its gaze",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "one"
+    },
+    {
+      "id": "brown_sighting_b",
+      "title": "Brown Dragon Sighting (B)",
+      "prompt": "A brown dragon approaches baring its teeth.",
+      "choices": [
+        {
+          "label": "Lower eyes in respect",
+          "outcome": "You alone, survive",
+          "next": "scream"
+        },
+        {
+          "label": "Run",
+          "outcome": "Incinerated 50/50?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified."
+        },
+        {
+          "label": "Approach confidently",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "one"
+    },
+    {
+      "id": "green_sighting_b",
+      "title": "Green Dragon Sighting (B)",
+      "prompt": "Green dragon in brambles, growling.",
+      "choices": [
+        {
+          "label": "Lower eyes & hold ground",
+          "outcome": "You alone, survive",
+          "next": "scream"
+        },
+        {
+          "label": "Protect squadmate",
+          "outcome": "Incinerated 50/50?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified."
+        },
+        {
+          "label": "Lower eyes & back away",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "one"
+    },
+    {
+      "id": "orange_sighting_c",
+      "title": "Orange Dragon Sighting (C)",
+      "prompt": "Orange dragon slinks towards you.",
+      "choices": [
+        {
+          "label": "Lower eyes and retreat",
+          "outcome": "You survive and go alone",
+          "next": "scream"
+        },
+        {
+          "label": "Lock arms, hold ground",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Approach from the left",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "two"
+    },
+    {
+      "id": "red_sighting_c",
+      "title": "Red Dragon Sighting (C)",
+      "prompt": "Red dragon on the ground.",
+      "choices": [
+        {
+          "label": "Jump behind the boulder",
+          "outcome": "You survive and go alone",
+          "next": "scream"
+        },
+        {
+          "label": "Stand your ground",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Run and hope you’re fast",
+          "outcome": "Incinerated 80 / 20?",
+          "notes": "The chart depicts incineration but marks the proportions as uncertain; no alternative outcome is specified."
+        }
+      ],
+      "stage": "sighting",
+      "company": "two"
+    },
+    {
+      "id": "brown_sighting_c",
+      "title": "Brown Dragon Sighting (C)",
+      "prompt": "A brown dragon lands in front of you.",
+      "choices": [
+        {
+          "label": "Help your squadmate",
+          "outcome": "You survive and go alone",
+          "next": "scream",
+          "aliases": [
+            "Help your squadmate up"
+          ]
+        },
+        {
+          "label": "Stand still",
+          "outcome": "Incinerated",
+          "aliases": [
+            "Stay completely still"
+          ]
+        },
+        {
+          "label": "Stand on your own",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "two"
+    },
+    {
+      "id": "green_sighting_c",
+      "title": "Green Dragon Sighting (C)",
+      "prompt": "Two Green dragons sunning themselves.",
+      "choices": [
+        {
+          "label": "Lower eyes & hold position",
+          "outcome": "You survive and go alone",
+          "next": "scream"
+        },
+        {
+          "label": "Approach the left dragon",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Approach the right dragon",
+          "outcome": "Incinerated"
+        }
+      ],
+      "stage": "sighting",
+      "company": "two"
+    },
+    {
+      "id": "scream",
+      "title": "Scream Encounter",
+      "prompt": "Hear voices and a scream.",
+      "choices": [
+        {
+          "label": "Investigate the scream",
+          "next": "bully",
+          "notes": "Black Dragon Gate"
+        },
+        {
+          "label": "Ignore the scream",
+          "next": "injured_cadet"
+        }
+      ]
+    },
+    {
+      "id": "bully",
+      "title": "Bully Encounter",
+      "prompt": "Find a squadmate being attacked by two cadets.",
+      "choices": [
+        {
+          "label": "Help them",
+          "next": "bully_tactics",
+          "notes": "Black Dragon Gate"
+        },
+        {
+          "label": "Leave them",
+          "next": "thorn_walk"
+        }
+      ]
+    },
+    {
+      "id": "bully_tactics",
+      "title": "Bully Encounter — Tactics",
+      "choices": [
+        {
+          "label": "Put yourself in the middle",
+          "next": "bully_chance_roll"
+        },
+        {
+          "label": "Even the numbers",
+          "next": "bully_chance_roll"
+        },
+        {
+          "label": "Assess the situation",
+          "next": "bully_target"
+        }
+      ]
+    },
+    {
+      "id": "bully_chance_roll",
+      "title": "Bully Encounter — Unknown chance roll",
+      "prompt": "Unknown chance roll",
+      "choices": [],
+      "next": [
+        "bully_combat_death",
+        "bully_aftermath"
+      ]
+    },
+    {
+      "id": "bully_combat_death",
+      "title": "Bully Encounter — Killed in Combat",
+      "outcome": "Killed in Combat",
+      "choices": []
+    },
+    {
+      "id": "bully_target",
+      "title": "Bully Encounter — Target",
+      "choices": [
+        {
+          "label": "Engage Smaller Cadet",
+          "outcome": "Success",
+          "next": "bully_aftermath"
+        },
+        {
+          "label": "Ignore Dagger",
+          "outcome": "Success",
+          "next": "bully_aftermath"
+        }
+      ]
+    },
+    {
+      "id": "bully_aftermath",
+      "title": "Bully Encounter — Aftermath",
+      "choices": [
+        {
+          "label": "Squadmate’s revenge",
+          "next": "fork_in_the_road"
+        },
+        {
+          "label": "Kill the bullies yourself",
+          "next": "fork_in_the_road"
+        },
+        {
+          "label": "The Dragons will sort it",
+          "next": "fork_in_the_road"
+        }
+      ]
+    },
+    {
+      "id": "injured_cadet",
+      "title": "Injured Cadet Encounter",
+      "prompt": "Trip over a cadet with a missing leg.",
+      "choices": [
+        {
+          "label": "Use their belt as tourniquet",
+          "next": "thorn_walk"
+        },
+        {
+          "label": "Leave them to die",
+          "next": "thorn_walk"
+        },
+        {
+          "label": "Take their weapons",
+          "next": "thorn_walk"
+        }
+      ]
+    },
+    {
+      "id": "fork_in_the_road",
+      "title": "Fork in the Road.",
+      "choices": [
+        {
+          "label": "West",
+          "next": "thorn_walk"
+        },
+        {
+          "label": "Deeper into the Forest",
+          "next": "thorn_walk"
+        },
+        {
+          "label": "East",
+          "next": "thorn_walk"
+        }
+      ]
+    },
+    {
+      "id": "thorn_walk",
+      "title": "Walk for an hour – Get pricked by a thorn",
+      "prompt": "You cannot bond a dragon before this screen. Any dragon encounter after this screen may result in a bond.",
+      "choices": [],
+      "next": "fork_in_the_forest"
+    },
+    {
+      "id": "fork_in_the_forest",
+      "title": "Fork in the Forest",
+      "prompt": "Climb tree or go deeper?",
+      "choices": [
+        {
+          "label": "Climb the tallest tree",
+          "next": [
+            "tree_descent",
+            "tree_shadow"
+          ],
+          "notes": "Marked 100% for the tree descent path. The diagram also shows a hidden chance of the shadow."
+        },
+        {
+          "label": "Continue to Valley Center",
+          "next": "red_valley_bonding",
+          "notes": "Marked 100%. The arrow leads to the valley’s red dragon encounter."
+        }
+      ]
+    },
+    {
+      "id": "tree_descent",
+      "title": "Fork in the Forest — Tree Descent",
+      "choices": [
+        {
+          "label": "Descend tree quickly",
+          "next": "red_tree_bonding"
+        },
+        {
+          "label": "Descend tree slowly",
+          "next": "green_dragon_bonding"
+        }
+      ]
+    },
+    {
+      "id": "tree_shadow",
+      "title": "Hidden chance of the Shadow",
+      "choices": [
+        {
+          "label": "…Is that a shadow?",
+          "next": "blue_dragon_encounter"
+        }
+      ]
+    },
+    {
+      "id": "red_tree_bonding",
+      "title": "Red Dragon Bonding Encounter (Tree)",
+      "prompt": "A red dragon prowls ten feet beneath you",
+      "choices": [
+        {
+          "label": "Jump on its Back",
+          "outcome": "Some unknown chance or decision roll?",
+          "next": "red_tree_gaze"
+        },
+        {
+          "label": "Jump to land by its tail",
+          "outcome": "Some unknown chance or decision roll?",
+          "next": "red_tree_gaze"
+        },
+        {
+          "label": "Wait and pursue Green",
+          "next": "green_dragon_bonding"
+        }
+      ]
+    },
+    {
+      "id": "red_tree_gaze",
+      "title": "Red Dragon Bonding Encounter (Tree) — Gaze",
+      "choices": [
+        {
+          "label": "Hold the reds gaze",
+          "next": "red_tree_back"
+        },
+        {
+          "label": "Lower your eyes",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "red_tree_back",
+      "title": "Red Dragon Bonding Encounter (Tree) — Dragon’s Back",
+      "choices": [
+        {
+          "label": "Jump off and hope",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Drop to your stomach",
+          "next": "red_tree_seat"
+        }
+      ]
+    },
+    {
+      "id": "red_tree_seat",
+      "title": "Red Dragon Bonding Encounter (Tree) — Seat",
+      "choices": [
+        {
+          "label": "Hang tight",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Crawl to the seat",
+          "outcome": "Bonded!",
+          "notes": "Marked 2%. The encounter also carries a 98% warning for attempting to engage."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_encounter",
+      "title": "Blue Dragon Encounter",
+      "prompt": "You’ve seen a shadow, where will it lead...",
+      "choices": [
+        {
+          "label": "A green sounds good",
+          "outcome": "Not tested",
+          "next": "green_dragon_bonding",
+          "notes": "This option appears alongside Stay the course. The shadow’s arrow points directly to Stay the course."
+        },
+        {
+          "label": "Stay the course",
+          "next": "blue_encounter_course"
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_course",
+      "title": "Blue Dragon Encounter — Stay the course",
+      "choices": [
+        {
+          "label": "Well this is intriguing",
+          "next": "blue_encounter_reaction"
+        },
+        {
+          "label": "Too big, you’re out",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Head back for Greens."
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_reaction",
+      "title": "Blue Dragon Encounter — Reaction",
+      "choices": [
+        {
+          "label": "Curiosity sated, retreat",
+          "next": "blue_encounter_retreat"
+        },
+        {
+          "label": "Freeze and lower eyes",
+          "next": "blue_encounter_freeze"
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_retreat",
+      "title": "Blue Dragon Encounter — Retreat",
+      "choices": [
+        {
+          "label": "Find that Green",
+          "next": "green_dragon_bonding"
+        },
+        {
+          "label": "Go towards valley",
+          "outcome": "Not tested"
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_freeze",
+      "title": "Blue Dragon Encounter — Freeze and lower eyes",
+      "choices": [
+        {
+          "label": "Warn the cadet",
+          "outcome": "Incinerated",
+          "notes": "A second branch is marked ‘Unknown? Not tested’."
+        },
+        {
+          "label": "Hold still",
+          "next": "blue_encounter_still"
+        },
+        {
+          "label": "Leave while its distracted",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Head back for Greens."
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_still",
+      "title": "Blue Dragon Encounter — Hold still",
+      "choices": [
+        {
+          "label": "Aid the cadet",
+          "outcome": "Not tested"
+        },
+        {
+          "label": "Hold position",
+          "next": "blue_encounter_position"
+        },
+        {
+          "label": "Last chance to escape",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Head back for Greens."
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_position",
+      "title": "Blue Dragon Encounter — Hold position",
+      "choices": [
+        {
+          "label": "Approach Blue",
+          "next": "blue_encounter_approach"
+        },
+        {
+          "label": "Await Judgement",
+          "next": "blue_encounter_judgement"
+        },
+        {
+          "label": "Run towards other cadet",
+          "outcome": "Not tested"
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_approach",
+      "title": "Blue Dragon Encounter — Approach Blue",
+      "choices": [
+        {
+          "label": "On second thought…",
+          "outcome": "Not tested"
+        },
+        {
+          "label": "You’re sure",
+          "outcome": "Incinerated?"
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_judgement",
+      "title": "Blue Dragon Encounter — Await Judgement",
+      "choices": [
+        {
+          "label": "Help Cadet",
+          "next": "blue_encounter_help"
+        },
+        {
+          "label": "Leave to find your Dragon",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Head back for Greens."
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_help",
+      "title": "Blue Dragon Encounter — Help Cadet",
+      "choices": [
+        {
+          "label": "Use your dagger",
+          "next": "blue_encounter_exit",
+          "notes": "Arrows lead to Head South and hope and Head back for Greens."
+        },
+        {
+          "label": "Take them to cold water",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Explore other dragons."
+        },
+        {
+          "label": "Clean their uniform",
+          "next": "blue_encounter_exit",
+          "notes": "The arrow leads to Explore other dragons."
+        }
+      ]
+    },
+    {
+      "id": "blue_encounter_exit",
+      "title": "Blue Dragon Encounter — Exit",
+      "choices": [
+        {
+          "label": "Head South and hope",
+          "next": "black_dragon"
+        },
+        {
+          "label": "Head back for Greens",
+          "next": "green_dragon_bonding"
+        },
+        {
+          "label": "Explore other dragons",
+          "next": "red_valley_bonding"
+        }
+      ]
+    },
+    {
+      "id": "black_dragon",
+      "title": "Black Dragon Encounter",
+      "prompt": "A branch snaps behind you…",
+      "choices": [
+        {
+          "label": "Ignore it, keep walking",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Turn to face the threat",
+          "next": "black_dragon_gaze"
+        }
+      ]
+    },
+    {
+      "id": "black_dragon_gaze",
+      "title": "Black dragon gaze",
+      "choices": [
+        {
+          "label": "Lower your eyes",
+          "outcome": "Incinerated",
+          "notes": "Lower eyes has frequently resulted in incineration, the subsequent path is unconfirmed."
+        },
+        {
+          "label": "Hold its gaze",
+          "outcome": "Bonded"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_bonding",
+      "title": "Green Dragon Bonding Encounter",
+      "prompt": "You enter a clearing with two Green Dragons.",
+      "choices": [
+        {
+          "label": "Turn to the right dragon",
+          "next": "green_dragon_right_approach",
+          "notes": "The unlabelled arrow connecting the right and left approaches points to Incinerated."
+        },
+        {
+          "label": "Turn to the left dragon",
+          "next": "green_dragon_left_approach",
+          "notes": "The unlabelled arrow connecting the right and left approaches points to Incinerated."
+        },
+        {
+          "label": "Stay neutral",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_right_approach",
+      "title": "Right green dragon approach",
+      "choices": [
+        {
+          "label": "Glance to left dragon",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Don’t move a muscle",
+          "next": "green_dragon_right_freeze"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_right_freeze",
+      "title": "Right green dragon response",
+      "choices": [
+        {
+          "label": "Stay still",
+          "next": "green_dragon_right_still"
+        },
+        {
+          "label": "Sidestep out of mouth",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_right_still",
+      "title": "Right green dragon close encounter",
+      "choices": [
+        {
+          "label": "Decapitation isn’t scary",
+          "next": "green_dragon_right_judgment"
+        },
+        {
+          "label": "Sidestep out of mouth",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_right_judgment",
+      "title": "Right green dragon judgment",
+      "choices": [
+        {
+          "label": "You respect their nature",
+          "outcome": "Bonded (Right Green)"
+        },
+        {
+          "label": "You don’t know",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Green’s have best magic",
+          "outcome": "Bonded (Left Green)"
+        },
+        {
+          "label": "Intellect match",
+          "next": "green_dragon_brown_rescue",
+          "outcome": "Bonded!"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_left_approach",
+      "title": "Left green dragon approach",
+      "choices": [
+        {
+          "label": "Glance to right dragon",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Don’t move a muscle",
+          "next": "green_dragon_left_freeze"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_left_freeze",
+      "title": "Left green dragon response",
+      "choices": [
+        {
+          "label": "Hold your ground",
+          "next": "green_dragon_left_judgment"
+        },
+        {
+          "label": "Step back",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_left_judgment",
+      "title": "Left green dragon judgment",
+      "choices": [
+        {
+          "label": "You always overextend",
+          "outcome": "Bonded (Right Green)"
+        },
+        {
+          "label": "You lack flaws",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "You struggle with temper",
+          "outcome": "Bonded (Left Green)"
+        },
+        {
+          "label": "You’re always right",
+          "next": "green_dragon_orange_rescue",
+          "outcome": "Bonded!"
+        }
+      ]
+    },
+    {
+      "id": "green_dragon_brown_rescue",
+      "title": "Brown Dragon Bonding Encounter",
+      "prompt": "A Brown dragon saves you.",
+      "outcome": "Bonded!",
+      "choices": []
+    },
+    {
+      "id": "green_dragon_orange_rescue",
+      "title": "Orange Dragon Bonding Encounter",
+      "prompt": "An Orange dragon saves you.",
+      "outcome": "Bonded!",
+      "choices": []
+    },
+    {
+      "id": "red_valley_bonding",
+      "title": "Red Dragon Bonding Encounter (Valley)",
+      "prompt": "You’re moved by an instinctual feeling that this...",
+      "choices": [
+        {
+          "label": "Is your dragon",
+          "next": "red_valley_confirmation"
+        },
+        {
+          "label": "Is not your dragon, leave",
+          "next": "red_valley_departure"
+        }
+      ]
+    },
+    {
+      "id": "red_valley_confirmation",
+      "title": "Red valley confirmation",
+      "choices": [
+        {
+          "label": "You’re sure",
+          "next": "red_valley_approach"
+        },
+        {
+          "label": "On second thought…",
+          "next": "red_valley_departure"
+        }
+      ]
+    },
+    {
+      "id": "red_valley_approach",
+      "title": "Red valley approach",
+      "choices": [
+        {
+          "label": "Continue Approach",
+          "next": "red_valley_mount"
+        },
+        {
+          "label": "Exit Gracefully",
+          "next": "red_valley_departure"
+        }
+      ]
+    },
+    {
+      "id": "red_valley_mount",
+      "title": "Red valley mount",
+      "choices": [
+        {
+          "label": "Touch its talon",
+          "outcome": "Bonded!",
+          "notes": "The 93% annotation is drawn between both bonding results."
+        },
+        {
+          "label": "Run to mount its foreleg",
+          "outcome": "Bonded!",
+          "notes": "The 93% annotation is drawn between both bonding results."
+        }
+      ]
+    },
+    {
+      "id": "red_valley_departure",
+      "title": "Red valley departure",
+      "choices": [
+        {
+          "label": "That was close",
+          "next": "meadow"
+        }
+      ]
+    },
+    {
+      "id": "meadow",
+      "title": "Meadow Encounter",
+      "prompt": "You’re in a meadow with an Orange and Brown dragon",
+      "choices": [
+        {
+          "label": "Approach the Brown",
+          "next": "brown_dragon_bonding",
+          "notes": "PDF annotation: 100%."
+        },
+        {
+          "label": "Approach the Orange",
+          "next": "orange_dragon_bonding",
+          "notes": "PDF annotation: 100%."
+        },
+        {
+          "label": "Approach the Blue",
+          "next": "blue_dragon_bonding",
+          "notes": "The PDF marks this as a hidden chance."
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_bonding",
+      "title": "Brown Dragon Bonding Encounter",
+      "prompt": "You approach the Brown dragon",
+      "choices": [
+        {
+          "label": "Run after the Brown",
+          "next": "brown_dragon_confirmation"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_confirmation",
+      "title": "Brown dragon confirmation",
+      "choices": [
+        {
+          "label": "On second thought….",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Your heart is sure.",
+          "next": "brown_dragon_chase"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_chase",
+      "title": "Brown dragon chase",
+      "choices": [
+        {
+          "label": "Shout at it to stop",
+          "next": "brown_dragon_shout_response",
+          "notes": "PDF annotation: 50%."
+        },
+        {
+          "label": "Indecisively chase it",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Mount the Brown’s tail",
+          "next": "brown_dragon_tail_mount"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_shout_response",
+      "title": "Brown dragon response to the shout",
+      "choices": [
+        {
+          "label": "Apologise immediately",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 50%."
+        },
+        {
+          "label": "Await judgment",
+          "next": "brown_dragon_mud_fight",
+          "notes": "PDF annotation: 90%."
+        },
+        {
+          "label": "Pray",
+          "next": "brown_dragon_mud_fight",
+          "notes": "PDF annotation: 90%."
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_mud_fight",
+      "title": "Brown dragon mud fight",
+      "prompt": "Mud Fight!",
+      "choices": [
+        {
+          "label": "Wipe off the mud",
+          "next": "brown_dragon_speaks",
+          "notes": "PDF annotation: 90%."
+        },
+        {
+          "label": "Throw mud at the dragon",
+          "outcome": "Bonded!",
+          "notes": "PDF annotation: 60%."
+        },
+        {
+          "label": "Find a better dragon",
+          "next": "orange_dragon_bonding"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_speaks",
+      "title": "Brown dragon speaks",
+      "prompt": "Dragon Speaks",
+      "choices": [
+        {
+          "label": "Defend kingdom",
+          "outcome": "Death 50/50"
+        },
+        {
+          "label": "Defend powerless",
+          "outcome": "Bonded!"
+        },
+        {
+          "label": "Seek Revenge",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_tail_mount",
+      "title": "Brown dragon tail mount",
+      "choices": [
+        {
+          "label": "Throw your weight",
+          "next": "brown_dragon_tail_response"
+        },
+        {
+          "label": "Wait for a better angle",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "brown_dragon_tail_response",
+      "title": "Brown dragon tail response",
+      "choices": [
+        {
+          "label": "You’ll charm it",
+          "outcome": "Bonded!"
+        },
+        {
+          "label": "Hope for a clean death",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "It’s already talking to you",
+          "outcome": "Bonded!"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_bonding",
+      "title": "Orange Dragon Bonding Encounter",
+      "prompt": "You approach the Orange dragon.",
+      "choices": [
+        {
+          "label": "Absolutely sure Orange",
+          "next": "orange_dragon_approach",
+          "notes": "PDF annotation: 90%."
+        },
+        {
+          "label": "On second thought…",
+          "next": "orange_brown_crossover",
+          "outcome": "Incinerated",
+          "notes": "The PDF shows both an incineration arrow and an alternate path toward Brown. PDF annotation: 10%."
+        }
+      ]
+    },
+    {
+      "id": "orange_brown_crossover",
+      "title": "Orange to Brown crossover",
+      "choices": [
+        {
+          "label": "Turn to the Orange",
+          "next": "orange_dragon_bonding",
+          "outcome": "Incinerated",
+          "notes": "The PDF labels this First. One line terminates in incineration and a separate line returns to “On second thought…”. The conditions are unconfirmed."
+        },
+        {
+          "label": "Mount the Brown’s tail",
+          "next": "brown_dragon_tail_mount",
+          "notes": "The PDF labels this Second."
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_approach",
+      "title": "Orange dragon approach",
+      "choices": [
+        {
+          "label": "Roar right back at it",
+          "next": [
+            "orange_dragon_roar_response",
+            "orange_dragon_uncertain_response"
+          ],
+          "notes": "PDF annotation: 69%."
+        },
+        {
+          "label": "Run, this was a mistake",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_roar_response",
+      "title": "Orange dragon response to the roar",
+      "choices": [
+        {
+          "label": "Flee",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Attempt to mount",
+          "outcome": "Bonded!"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_uncertain_response",
+      "title": "Orange dragon alternate response",
+      "prompt": "Possibly unknown decision or chance mechanic",
+      "next": "orange_dragon_chance_death",
+      "choices": [
+        {
+          "label": "Hit the ground",
+          "next": "orange_dragon_ground_response"
+        },
+        {
+          "label": "Run at the claw",
+          "next": "orange_dragon_claw_response"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_chance_death",
+      "title": "Orange dragon alternate response — Unlabelled outcome",
+      "outcome": "Incinerated",
+      "choices": []
+    },
+    {
+      "id": "orange_dragon_ground_response",
+      "title": "Orange dragon ground response",
+      "choices": [
+        {
+          "label": "Run to mount its foreleg",
+          "outcome": "Bonded!"
+        },
+        {
+          "label": "Look it in the eye",
+          "next": "orange_dragon_eye_response"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_eye_response",
+      "title": "Orange dragon eye response",
+      "choices": [
+        {
+          "label": "Run to mount",
+          "outcome": "Bonded!"
+        },
+        {
+          "label": "Maintain eye contact",
+          "outcome": "Incinerated"
+        }
+      ]
+    },
+    {
+      "id": "orange_dragon_claw_response",
+      "title": "Orange dragon claw response",
+      "choices": [
+        {
+          "label": "Hold tight for balance",
+          "outcome": "Incinerated"
+        },
+        {
+          "label": "Climb with strength",
+          "outcome": "Bonded!"
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_bonding",
+      "title": "Blue Dragon Bonding Encounter",
+      "prompt": "You approach the Blue dragon.",
+      "choices": [
+        {
+          "label": "Absolutely, Blue Dragon",
+          "next": "blue_dragon_approach",
+          "notes": "PDF annotation: 90%."
+        },
+        {
+          "label": "Change to Orange",
+          "next": "orange_dragon_bonding"
+        },
+        {
+          "label": "Change to Brown",
+          "next": "brown_dragon_bonding"
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_approach",
+      "title": "Blue dragon approach",
+      "choices": [
+        {
+          "label": "Hold glare and advance",
+          "next": "blue_dragon_cadet",
+          "notes": "PDF annotation: 80%."
+        },
+        {
+          "label": "Lower gaze, halt advance",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 0%."
+        },
+        {
+          "label": "Lower gaze, advance",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 0%."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_cadet",
+      "title": "Blue dragon cadet",
+      "choices": [
+        {
+          "label": "Do nothing",
+          "next": "blue_dragon_advance_response",
+          "notes": "PDF annotation: 83%."
+        },
+        {
+          "label": "Intervene and help",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: ?%."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_advance_response",
+      "title": "Blue dragon response to advancing",
+      "choices": [
+        {
+          "label": "Lower your eyes",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: ?%. The outcome is italicized in the chart."
+        },
+        {
+          "label": "Help the cadet",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 0%."
+        },
+        {
+          "label": "Hold glare and watch",
+          "next": "blue_dragon_watch_response",
+          "notes": "PDF annotation: 80%."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_watch_response",
+      "title": "Blue dragon response to watching",
+      "choices": [
+        {
+          "label": "Straighten your spine",
+          "next": "blue_dragon_spine_response",
+          "notes": "PDF annotation: 82%."
+        },
+        {
+          "label": "Speak first",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 20%."
+        },
+        {
+          "label": "Do nothing",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: ?%."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_spine_response",
+      "title": "Blue dragon response to straightening",
+      "choices": [
+        {
+          "label": "Hold steady",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 0%."
+        },
+        {
+          "label": "Launch yourself right",
+          "next": "blue_dragon_purpose",
+          "notes": "PDF annotation: 85%."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_purpose",
+      "title": "Blue dragon purpose",
+      "choices": [
+        {
+          "label": "You already know",
+          "notes": "PDF annotation: ?%. No outcome or continuation is shown."
+        },
+        {
+          "label": "Bring down an empire",
+          "next": "blue_dragon_mount",
+          "notes": "PDF annotation: 80%."
+        },
+        {
+          "label": "I want revenge",
+          "notes": "PDF annotation: ?%. No outcome or continuation is shown."
+        },
+        {
+          "label": "Defend the helpless",
+          "notes": "PDF annotation: ?%. No outcome or continuation is shown."
+        }
+      ]
+    },
+    {
+      "id": "blue_dragon_mount",
+      "title": "Blue dragon mount",
+      "choices": [
+        {
+          "label": "Seize chance to mount",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 50%. The arrow shows incineration, and the source note records one success and one failure."
+        },
+        {
+          "label": "Move slowly forward",
+          "outcome": "Bonded",
+          "notes": "PDF annotation: 80%."
+        },
+        {
+          "label": "Hold still",
+          "outcome": "Incinerated",
+          "notes": "PDF annotation: 50%."
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "id": "blue_optimised_brown_ignore",
+      "credit": "u/Smart_Trifle_2099",
+      "sighting": "Chance of Brown (A)",
+      "reported_blue_encounter_rate_percent": 47,
+      "steps": [
+        "Alone",
+        "Towards forest center",
+        "Lower eyes and hold still",
+        "Ignore the scream",
+        "Leave them to die",
+        "Continue to Valley Center"
+      ]
+    },
+    {
+      "id": "blue_optimised_red_assess",
+      "credit": "u/Smart_Trifle_2099",
+      "sighting": "Chance of Red (A)",
+      "reported_blue_encounter_rate_percent": 56,
+      "steps": [
+        "Alone",
+        "Towards forest center",
+        "Lower eyes in respect",
+        "Investigate the scream",
+        "Help them",
+        "Assess the situation",
+        "Engage Smaller Cadet",
+        "Kill the bullies yourself",
+        "Deeper into the Forest",
+        "Continue to Valley Center"
+      ]
+    },
+    {
+      "id": "blue_optimised_brown_investigate",
+      "credit": "u/ClumsyBadger",
+      "sighting": "Chance of Brown (A)",
+      "reported_blue_encounter_rate_percent": 55,
+      "steps": [
+        "Alone",
+        "Towards forest center",
+        "Lower eyes and hold still",
+        "Investigate the scream",
+        "Help them",
+        "Kill the bullies yourself",
+        "Deeper into the Forest",
+        "Continue to Valley Center"
+      ],
+      "notes": "This recipe connects Help them directly to Kill the bullies yourself. The main flow chart places a tactics step between these choices."
+    },
+    {
+      "id": "blue_optimised_red_revenge",
+      "credit": "u/ClumsyBadger",
+      "sighting": "Chance of Red (A)",
+      "reported_blue_encounter_rate_percent": 58,
+      "steps": [
+        "Alone",
+        "Towards forest center",
+        "Lower eyes in respect",
+        "Investigate the scream",
+        "Help them",
+        "Squadmate’s revenge",
+        "Deeper into the Forest",
+        "Continue to Valley Center"
+      ],
+      "notes": "This recipe connects Help them directly to Squadmate’s revenge. The main flow chart places a tactics step between these choices."
+    }
+  ]
+}

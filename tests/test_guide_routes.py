@@ -3,8 +3,10 @@ import random
 import unittest
 from itertools import product
 
-from dragonbot.checklist import ROUTES, accepted_route_is_complete, select_stage
+from dragonbot.checklist import ROUTES, accepted_route_is_complete, reviewable_choices, select_stage, sighting_guidance
 from dragonbot.core import StoryPositionError
+from dragonbot.review import review_body
+from dragonbot.threshing_guide import FIRST_SIGHTINGS, GUIDE, SCENES
 
 
 GUIDE_GROUPS = (
@@ -140,3 +142,47 @@ class GuideRoutes(unittest.TestCase):
             select_stage('sighting', plan, unsafe)
         with self.assertRaises(StoryPositionError):
             select_stage('help', plan, (help_choice,))
+
+    def test_reference_has_unique_scene_ids_and_resolvable_branch_links(self):
+        self.assertEqual(len(SCENES), len(GUIDE['scenes']))
+        self.assertGreaterEqual(len(SCENES), 80)
+        for scene in GUIDE['scenes']:
+            labels = [option['label'] for option in scene['choices']]
+            self.assertTrue(labels or scene.get('prompt') or scene.get('outcome'), scene['id'])
+            self.assertEqual(len(set(labels)), len(labels), scene['id'])
+            for entry in (scene, *scene['choices']):
+                targets = entry.get('next', [])
+                for target in [targets] if isinstance(targets, str) else targets:
+                    self.assertIn(target, SCENES, scene['id'])
+        self.assertEqual(len(GUIDE['routes']), 4)
+
+    def test_reference_sighting_menus_select_documented_surviving_choices(self):
+        self.assertEqual(len(FIRST_SIGHTINGS), 12)
+        for scene in FIRST_SIGHTINGS:
+            with self.subTest(scene=scene['id']):
+                outcomes = {option['label']: option['outcome'] for option in scene['choices']}
+                menu = list(outcomes)
+                self.shuffle(menu)
+                plan = (scene['company'], 'west', 'smaller')
+                choice = menu[select_stage('sighting', plan, menu)]
+                self.assertNotIn('Incinerated', outcomes[choice])
+
+    def test_sighting_guidance_keeps_same_labels_separate_by_company(self):
+        menu = ['Meet its gaze', 'Hide behind a tree', 'Lower eyes in respect']
+        alone = sighting_guidance(('alone', 'east', 'smaller'), menu)
+        with_one = sighting_guidance(('one', 'west', 'smaller'), menu)
+        self.assertEqual(alone[1]['outcome'], 'Dragon leaves')
+        self.assertEqual(with_one[1]['outcome'], 'Incinerated 50/50?')
+        self.assertEqual(sighting_guidance(('two', 'west', 'smaller'), menu), ())
+        self.assertEqual(sighting_guidance(('alone', 'east', 'smaller'), menu[:2]), ())
+
+    def test_review_email_uses_the_guide_for_the_complete_live_brown_menu(self):
+        route = ('two', 'west', 'smaller')
+        options = ['STAY COMPLETELY STILL', 'HELP YOUR SQUADMATE UP', 'STAND ON YOUR OWN']
+        allowed = reviewable_choices('sighting', route, options)
+        body = review_body({'account': 'reader@example.test', 'reason': 'Sighting required review',
+                            'stage': 'sighting', 'route': route, 'options': options,
+                            'allowed': allowed, 'details': None})
+        self.assertEqual(allowed, [2])
+        self.assertIn('2. HELP YOUR SQUADMATE UP — Guide: You survive and go alone', body)
+        self.assertIn('1. STAY COMPLETELY STILL — Guide: Incinerated (unavailable for approval)', body)

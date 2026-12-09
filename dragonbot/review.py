@@ -1,7 +1,7 @@
 """Persist a route failure until the owner authorizes the next attempt."""
 from secrets import token_hex
 
-from .checklist import alternatives, reviewable_choices, route_key
+from .checklist import alternatives, reviewable_choices, route_key, sighting_guidance
 from .core import StoryPositionError
 
 
@@ -39,8 +39,13 @@ def review_body(review):
             options = tuple(group[0] for group in options)
         lines.extend(('', f'Expected route: {route_key(route)}', f'Expected stage: {stage}',
                       f'Expected action: {" / ".join(options)}', 'Options on the page:'))
-        lines.extend(f'{i}. {label}' + ('' if i in review['allowed'] else ' (unavailable for approval)')
-                     for i, label in enumerate(review['options'], 1))
+        guidance = sighting_guidance(route, review['options']) if stage == 'sighting' else ()
+        for index, label in enumerate(review['options'], 1):
+            outcome = guidance[index - 1].get('outcome') if guidance else None
+            suffix = f' — Guide: {outcome}' if outcome else ''
+            if index not in review['allowed']:
+                suffix += ' (unavailable for approval)'
+            lines.append(f'{index}. {label}{suffix}')
     if review['details']:
         lines.extend(('', review['details']))
     if review['allowed']:

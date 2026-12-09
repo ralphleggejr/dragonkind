@@ -4,82 +4,12 @@ from itertools import product
 from uuid import uuid4
 
 from .core import StoryPositionError, normalized, shadow
+from .threshing_guide import CHECKLIST_CHOICES as CHOICES, FIRST_SIGHTINGS
 
 
 COMPANIES = ('alone', 'one', 'two', 'one-leave', 'two-leave')
 ROUTES = tuple(product(COMPANIES, ('east', 'west'), ('smaller', 'bigger')))
 ENTRY = ('Brave Threshing', 'Continue your story')
-
-# Reference choices from the Mac recordings, the Threshing diagram and the
-# public walkthrough. Paraphrases are compared by action below.
-CHOICES = {
-    'company': {
-        'alone': ('Enter the valley alone', 'Alone'),
-        'one': ('Enter with one of your squadmates', 'One Squadmate', 'Enter the valley with one of your squadmates'),
-        'two': ('Enter with two of your squadmates', 'Two Squadmates', 'Enter the valley with two of your squadmates'),
-    },
-    'departure': {
-        'one-leave': ('Leave your squadmate and continue alone', 'Leave your squadmate', 'Leave one squadmate'),
-        'two-leave': ('Leave your squadmates and continue alone', 'Leave your squadmates', 'Leave your squadmate'),
-    },
-    'direction': {
-        'east': ('Head east toward the roar', 'East towards the roar'),
-        'west': ('Head west toward the scent', 'West towards the scent'),
-        'one-east': ('Head east with your squadmate', 'Talk them into going east'),
-        'one-west': ('Head west with your squadmate', 'Go west together'),
-        'two-east': ('Head east with your squadmates', 'Talk them into going east'),
-        'two-west': ('Head west with your squadmates', 'Go west together'),
-    },
-    # First-sighting responses follow the PDF's encounter pool. Match the
-    # choices shown on the scene, since a route can draw different dragons.
-    'sighting': (
-        ('Lower your eyes and turn to face it',),
-        ('Lower your eyes in respect', 'Lower eyes in respect'),
-        # Orange A/B/C: the live Orange A label spells out "in respect."
-        ('Lower your eyes in respect and retreat', 'Lower your eyes and retreat', 'Lower eyes and retreat'),
-        ('Lower your eyes and hold your ground', 'Lower eyes & hold ground'),
-        ('Lower your eyes and hold your position', 'Lower eyes & hold position'),
-        ('Jump behind the boulder',),
-        ('Help your squadmate', 'Help your squadmate up'),
-        ('Lower eyes and face it',),
-        ('Lower eyes and hold still', 'Lower your eyes and hold still'),
-        ('Retreat and lower your eyes',),
-        ('Back away with eyes down',),
-        ('Lower your eyes',),
-    ),
-    'after_sighting': ('Head deeper into the forest',),
-    'scream': ('Investigate the scream',),
-    'help': ('Help your squadmate', 'Help them'),
-    'assess': ("Pause to assess the situation even though it may risk your squadmate's life",
-               'Assess the situation'),
-    'cadet': {
-        'smaller': ('Engage the smaller cadet', 'Engage Smaller Cadet'),
-        # The diagram calls this post-assessment choice "Ignore Dagger".
-        'bigger': ('Ignore the dagger', 'Engage the bigger cadet',
-                   'Daggers or not, your squadmate is in danger, so you charge the bigger cadet'),
-    },
-    'bullies': (
-        ("Allow your squadmate to exact their own revenge", "Squadmate's revenge"),
-        ('The dragons will sort it',),
-        ('Kill the bullies yourself',),
-    ),
-    'fork': (
-        ('Walk farther into the forest', 'Deeper into the forest'),
-        ('East',),
-        ('West',),
-    ),
-    'tree': ('Find the tallest tree and climb for a better view', 'Climb the tallest tree'),
-    'post_tree': (
-        ('Climb down slowly to pursue the green', 'Climb down slowly to pursue the sound', 'Descend tree slowly'),
-        ("Descend quickly in preparation for whatever's coming your way", 'Descend tree quickly'),
-    ),
-    'tree_encounter': (
-        ('Lower your eyes but keep your body neutral, letting them decide', 'Stay neutral'),
-        ('Jump now, and you can land on its back', 'Jump now and you can land on its back',
-         'Jump on its back'),
-    ),
-}
-
 
 # Fold simple phrasing first, then recognize complete directives. A match can
 # allow narration and synonyms while keeping the action, target and route distinct.
@@ -253,6 +183,27 @@ def confirms_route_action(stage, route, label):
     return pattern is None or bool(re.search(pattern, label))
 
 
+def sighting_guidance(route, labels):
+    """Identify a guide encounter from the company and its entire live menu."""
+    company = route[0] if route[0] in ('one', 'two') else 'alone'
+    visible = tuple(choice_wording(label) for label in labels)
+    matches = []
+    for scene in FIRST_SIGHTINGS:
+        choices = scene['choices']
+        if scene['company'] != company or len(choices) != len(visible):
+            continue
+        by_wording = {}
+        for choice in choices:
+            for wording in (choice['label'], *choice.get('aliases', ())):
+                by_wording.setdefault(choice_wording(wording), {})[choice['label']] = choice
+        candidates = [by_wording.get(wording, {}) for wording in visible]
+        if all(len(candidate) == 1 for candidate in candidates):
+            matched = tuple(next(iter(candidate.values())) for candidate in candidates)
+            if len({choice['label'] for choice in matched}) == len(choices):
+                matches.append(matched)
+    return matches[0] if len(matches) == 1 else ()
+
+
 def reviewable_choices(stage, route, labels):
     """Allow the owner to identify new wording without overriding a known route choice."""
     if stage not in stages(route) or shadow(labels) or (stage == 'post_tree' and len(labels) != 2):
@@ -261,13 +212,16 @@ def reviewable_choices(stage, route, labels):
     options = alternatives(stage, route)
     if stage in ('sighting', 'bullies', 'fork', 'post_tree', 'tree_encounter'):
         options = tuple(label for group in options for label in group)
+    incompatible = set()
+    if stage == 'sighting':
+        incompatible.update(i for i, choice in enumerate(sighting_guidance(route, labels))
+                            if choice.get('outcome') == 'Incinerated')
     recognized = story_matches(labels, options)
     if recognized:
-        return [i + 1 for i in recognized if scene.count(scene[i]) == 1]
+        return [i + 1 for i in recognized if i not in incompatible and scene.count(scene[i]) == 1]
     if stage in ('post_tree', 'tree_encounter'):
         return []  # Ending evidence must match a documented branch.
 
-    incompatible = set()
     if isinstance(CHOICES[stage], dict):
         for values in CHOICES[stage].values():
             incompatible.update(story_matches(labels, values))
