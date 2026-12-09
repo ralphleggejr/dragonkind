@@ -159,59 +159,102 @@ class AutomaticRetries(unittest.TestCase):
                 mail.assert_called_once()
                 self.assertIn('error; retry scheduled', mail.call_args.args[0])
 
-    def test_nine_account_replay_waits_and_reminds_before_retrying_the_failed_account(self):
+    def test_nine_account_replay_retries_the_failed_account_after_an_hour(self):
         accounts = [f'acct{index}@example.com' for index in range(9)]
-        played, now = [], [1000]
-        def attempt(engine, route, saved, account, headless):
-            played.append((account, now[0]))
-            if len(played) == 1:
-                raise IMAP4.abort('fixture disconnect')
-            self.assertEqual(saved['route_review']['answer'], 'retry')
-            saved['accounts'][account].update(status='cooldown', next_run=20000)
-        def wait(seconds):
-            if len(played) == 2:
-                raise StopIteration
-            now[0] += seconds
-        def reply(token, sender, option_count, notice_count):
-            return 'retry' if now[0] >= 4660 else None
+        for expected_answer in ('timeout_retry', 'retry'):
+            with self.subTest(expected_answer=expected_answer), tempfile.TemporaryDirectory() as directory:
+                played, now = [], [1000]
 
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'state.json'
-            with patch('dragonbot.__main__.STATE', path), \
-                 patch('dragonbot.__main__.configuration', return_value={'accounts': accounts}), \
-                 patch('dragonbot.__main__.time.time', side_effect=lambda: now[0]), \
-                 patch('dragonbot.__main__.time.sleep', side_effect=wait), \
-                 patch('playwright.sync_api.sync_playwright'), \
-                 patch('dragonbot.__main__.run_account', side_effect=attempt), \
-                 patch('dragonbot.__main__.read_review_reply', side_effect=reply), \
-                 patch('dragonbot.__main__.notify') as mail:
-                with self.assertRaises(StopIteration):
-                    run_scheduler()
-                self.assertEqual(played, [(accounts[0], 1000), (accounts[0], 4660)])
-                self.assertEqual(mail.call_count, 2)
-                self.assertEqual(mail.call_args_list[0].args, mail.call_args_list[1].args)
-                self.assertNotEqual(mail.call_args_list[0].kwargs['message_id'], mail.call_args_list[1].kwargs['message_id'])
+                def attempt(engine, route, saved, account, headless):
+                    played.append((account, now[0]))
+                    if len(played) == 1:
+                        raise IMAP4.abort('fixture disconnect')
+                    self.assertEqual(saved['route_review']['answer'], expected_answer)
+                    saved['accounts'][account].update(status='cooldown', next_run=20000)
+
+                def wait(seconds):
+                    if len(played) == 2:
+                        raise StopIteration
+                    now[0] += seconds
+
+                def reply(token, sender, option_count, notice_count):
+                    return 'retry' if expected_answer == 'retry' and now[0] >= 4600 else None
+
+                path = Path(directory) / 'state.json'
+                with patch('dragonbot.__main__.STATE', path), \
+                     patch('dragonbot.__main__.configuration', return_value={'accounts': accounts}), \
+                     patch('dragonbot.__main__.time.time', side_effect=lambda: now[0]), \
+                     patch('dragonbot.__main__.time.sleep', side_effect=wait), \
+                     patch('playwright.sync_api.sync_playwright'), \
+                     patch('dragonbot.__main__.run_account', side_effect=attempt), \
+                     patch('dragonbot.__main__.read_review_reply', side_effect=reply), \
+                     patch('dragonbot.__main__.notify') as mail:
+                    with self.assertRaises(StopIteration):
+                        run_scheduler()
+                self.assertEqual(played, [(accounts[0], 1000), (accounts[0], 4600)])
+                mail.assert_called_once()
+                self.assertIn('retry this account in one hour', mail.call_args.args[1])
                 self.assertEqual(load_state(path)['checklist_replay']['row'], 0)
 
-    def test_review_notice_delivery_retries_without_shortening_site_cooldown(self):
+    def test_review_timeout_survives_restart_and_preserves_site_cooldown(self):
         state = {'accounts': {'a': {'next_run': 20000}}, 'global_pause': False,
                  'checklist_replay': {'id': 'fixture', 'row': 8}}
+        now = [1000]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'
             with patch('dragonbot.__main__.STATE', path), \
-                 patch('dragonbot.__main__.time.time', return_value=1000), \
-                 patch('dragonbot.__main__.read_review_reply', return_value='retry'), \
+                 patch('dragonbot.__main__.time.time', side_effect=lambda: now[0]), \
+                 patch('dragonbot.__main__.read_review_reply', side_effect=IMAP4.abort), \
                  patch('dragonbot.__main__.notify', side_effect=[OSError(), None]) as mail:
                 handle_account_failure(state, 'a', REASON)
                 state = load_state(path)
                 review = state['route_review']
-                poll_route_review(state, review, 1299)
+                now[0] = 1299
+                poll_route_review(state, review, now[0])
                 mail.assert_called_once()
-                poll_route_review(state, review, 1300)
+                now[0] = 1300
+                poll_route_review(state, review, now[0])
                 self.assertEqual(mail.call_count, 2)
-                poll_route_review(state, review, 1400)
-                self.assertEqual(review['answer'], 'retry')
+                state = load_state(path)
+                review = state['route_review']
+                self.assertEqual(review['retry_without_reply_at'], 4900)
+                poll_route_review(state, review, 4899)
+                self.assertNotIn('answer', review)
+                poll_route_review(state, review, 4900)
+                self.assertEqual(load_state(path)['route_review']['answer'], 'timeout_retry')
                 self.assertEqual(account_deadline(state['accounts']['a']), 20000)
+
+    def test_unsent_review_times_out_if_smtp_stays_unavailable(self):
+        state = {'accounts': {'a': {}}, 'global_pause': False,
+                 'checklist_replay': {'id': 'fixture', 'row': 8}}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+                 patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.notify', side_effect=OSError()), \
+                 patch('dragonbot.__main__.read_review_reply') as read_reply:
+                handle_account_failure(state, 'a', REASON)
+                review = state['route_review']
+                poll_route_review(state, review, 4599)
+                self.assertNotIn('answer', review)
+                poll_route_review(state, review, 4600)
+                self.assertEqual(review['answer'], 'timeout_retry')
+                read_reply.assert_not_called()
+
+    def test_old_review_uses_the_saved_reminder_deadline_and_respects_a_protected_pause(self):
+        review = {'account': 'a', 'token': 'abc', 'notice_count': 1, 'next_email_at': 4600,
+                  'options': [], 'allowed': []}
+        state = {'accounts': {'a': {}}, 'route_review': review, 'global_pause': False}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None):
+                poll_route_review(state, review, 4599)
+                self.assertNotIn('answer', review)
+                self.assertEqual(load_state(path)['route_review']['retry_without_reply_at'], 4600)
+                state['accounts']['a'].update(status='paused', reason='A story option mentions shadow')
+                poll_route_review(state, review, 4600)
+                self.assertNotIn('answer', review)
+                self.assertNotIn('retry_at', state['accounts']['a'])
 
 
 if __name__ == '__main__':

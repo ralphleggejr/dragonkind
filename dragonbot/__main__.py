@@ -28,6 +28,7 @@ STATE = Path('data/state.json')
 TREE_REPORT_TO = 'rljr.code@gmail.com'
 MAIL_RETRY_SECONDS = 300
 REVIEW_POLL_SECONDS = 60
+ROUTE_REVIEW_TIMEOUT_SECONDS = 3600
 TREE_OBSERVATION_SECONDS = 60
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
@@ -1170,7 +1171,7 @@ def story_failure_details(state, account):
 
 
 def send_route_review(state, review, now):
-    if review['next_email_at'] > now:
+    if review.get('notice_count') or review['next_email_at'] > now:
         return
     account = review['account']
     body = review_body(review)
@@ -1191,7 +1192,7 @@ def send_route_review(state, review, now):
         review['next_email_at'] = now + MAIL_RETRY_SECONDS
         print(f'Route review email failed for {account} ({type(error).__name__}); email will retry.', flush=True)
     else:
-        review['next_email_at'] = now + REMINDER_SECONDS
+        review['retry_without_reply_at'] = time.time() + ROUTE_REVIEW_TIMEOUT_SECONDS
         review['notice_count'] = number
         print(f'SMTP accepted the route review email for {account}.', flush=True)
     save_state(STATE, state)
@@ -1200,22 +1201,36 @@ def send_route_review(state, review, now):
 def poll_route_review(state, review, now):
     if review.get('answer') is not None:
         return
-    if not review.get('notice_count'):
-        send_route_review(state, review, now)
+    account = review['account']
+    record = state['accounts'][account]
+    if record.get('status') == 'paused' or protected_pause(record) or state.get('global_pause'):
         return
-    try:
-        answer = read_review_reply(review['token'], TREE_REPORT_TO, len(review['options']), review['notice_count'])
-    except Exception as error:
-        print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
+    notice_count = review.get('notice_count', 0)
+    if 'retry_without_reply_at' not in review:
+        # An older delivered review's next reminder was scheduled an hour after sending it.
+        previous_reminder = review.get('next_email_at') if notice_count else None
+        review['retry_without_reply_at'] = previous_reminder or now + ROUTE_REVIEW_TIMEOUT_SECONDS
+        save_state(STATE, state)
+
+    answer = None
+    if notice_count:
+        try:
+            answer = read_review_reply(review['token'], TREE_REPORT_TO, len(review['options']), notice_count)
+        except Exception as error:
+            print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
+    if answer == 'retry' or answer in review['allowed']:
+        message = f'Accepted the route review reply for {account}.'
+    elif now >= review['retry_without_reply_at']:
+        answer = 'timeout_retry'
+        message = f'Route review timed out for {account}. Retrying without a reply when eligible.'
     else:
-        if answer == 'retry' or answer in review['allowed']:
-            review['answer'] = answer
-            record = state['accounts'][review['account']]
-            record['retry_at'] = max(now, record.get('next_run', 0))
-            save_state(STATE, state)
-            print(f"Accepted the route review reply for {review['account']}.", flush=True)
-            return
-    send_route_review(state, review, now)
+        if not notice_count:
+            send_route_review(state, review, now)
+        return
+    review['answer'] = answer
+    record['retry_at'] = max(now, record.get('next_run', 0))
+    save_state(STATE, state)
+    print(message, flush=True)
 
 
 def handle_account_failure(state, account, reason, page=None, details=None, configured_accounts=None, choices=(),
@@ -1229,10 +1244,11 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
     existing = state.get('route_review')
     if existing and existing.get('answer') is None:
         return
-    schedule_retry(record, reason, time.time())
+    now = time.time()
+    schedule_retry(record, reason, now)
     refresh_global_pause(state, configured_accounts if configured_accounts is not None else list(state['accounts']))
     if state.get('checklist_replay'):
-        review = new_review(state, account, reason, details, choice_review)
+        review = new_review(state, account, reason, details, choice_review, now + ROUTE_REVIEW_TIMEOUT_SECONDS)
         state['route_review'] = review
         attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:
@@ -1436,7 +1452,9 @@ def play(browser, route, state, account, restart_browser=None):
                     return
                 record['status'] = 'active'
                 save_state(STATE, state)
-                print(f'Rechecking the open story after the email reply for {account}.', flush=True)
+                review_answer = state['route_review']['answer']
+                after = 'the review timeout' if review_answer == 'timeout_retry' else 'the email reply'
+                print(f'Rechecking the open story after {after} for {account}.', flush=True)
                 rechecking_open_menu = True
     except TreeCheckpointReview as error:
         if state.get('route_review', {}).get('account') == account:

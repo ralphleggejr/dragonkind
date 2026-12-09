@@ -813,6 +813,35 @@ class BrowserFlow(unittest.TestCase):
         self.assertNotIn('answer', state['route_review'])
         self.assertEqual(state['accounts'][ROUTE['accounts'][0]]['checklist_attempt']['id'], attempt['id'])
 
+    def test_timeout_rechecks_the_open_menu_without_approving_unknown_choices(self):
+        from dragonbot.checklist import ROUTES, accept_choice, start_attempt
+        from dragonbot.replay_report import verified_row_credit
+
+        record = {}
+        attempt = start_attempt(record, replay_id='test-replay')
+        accept_choice(attempt, 'company', 'Enter the valley alone')
+        unknown = 'Follow the thunder in the direction of the sunrise'
+        expected = 'Head east toward the roar'
+        requests_by_token = {}
+
+        def check_mail(page, requests, selected, token, *args):
+            if token not in requests_by_token:
+                requests_by_token[token] = (requests.count('/enter'), list(selected))
+                if len(requests_by_token) == 2:
+                    page.locator('label[for="choice-0"]').evaluate('(label, text) => label.textContent = text', expected)
+            return None
+
+        with patch('dragonbot.__main__.ROUTE_REVIEW_TIMEOUT_SECONDS', 0.1):
+            state, requests, selected, emails = self.exercise_latest_recording(
+                resumed=True, resume_scene=3, prior_record=record, replay_row=0,
+                unknown_resume=unknown, review_reply=check_mail)
+        self.assertEqual(list(requests_by_token.values()), [(1, []), (1, [])])
+        self.assertEqual(requests.count('/play'), 1)
+        self.assertEqual(emails, 2)
+        self.assertEqual(selected[0], expected)
+        self.assertEqual(state['route_review']['answer'], 'timeout_retry')
+        self.assertIsNotNone(verified_row_credit(state['accounts'][ROUTE['accounts'][0]], ROUTES[0], 'test-replay'))
+
     def test_uncertain_submission_waits_in_place_and_leaves_retry_to_the_scheduler(self):
         from dragonbot.checklist import accept_choice, start_attempt
 
