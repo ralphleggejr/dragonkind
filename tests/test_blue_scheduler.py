@@ -9,6 +9,8 @@ from unittest.mock import patch
 from dragonbot.__main__ import REQUIRED, configuration, handle_account_failure, run_scheduler
 from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import load_state
+from dragonbot.replay import CHECKLIST_SHADOW_REASON, release_saved_checklist_shadows
+from dragonbot.retries import protected_pause
 
 
 BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'leggefamilyco@gmail.com']
@@ -21,6 +23,7 @@ class BlueSchedulerTests(unittest.TestCase):
             blue = configuration()
             self.assertTrue(blue['blue_mode'])
             self.assertEqual(blue['accounts'], BLUE_ACCOUNTS)
+            self.assertEqual(len(blue['shadow_release_accounts']), 9)
             with patch.dict(os.environ, {'DRAGONKIND_MODE': 'checklist'}):
                 checklist = configuration()
         self.assertNotIn('blue_mode', checklist)
@@ -80,3 +83,69 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(review['retry_without_reply_at'], 4600)
         self.assertEqual(saved['route_review'], {'account': 'other@example.com'})
         self.assertIn('retry this account in one hour', notify.call_args.args[1])
+
+    def test_upgrade_clears_nine_saved_shadow_pauses_but_schedules_only_blue_accounts(self):
+        all_accounts = json.loads(Path('route.json').read_text())['accounts']
+        untouched = next(account for account in all_accounts if account not in BLUE_ACCOUNTS)
+        now = datetime.now(timezone.utc).timestamp()
+        state = {'accounts': {}, 'global_pause': False,
+                 'checklist_replay': {'id': 'checklist', 'row': 20, 'accounts': all_accounts}}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        for account in all_accounts:
+            state['accounts'][account] = {
+                'status': 'paused', 'reason': CHECKLIST_SHADOW_REASON, 'pause_scope': 'account',
+                'next_run': now + 3600 if account == untouched else 0,
+                'tree_checkpoint_checks': [{'shadow_found': True, 'option_count': 3}],
+                'checklist_completed': {'one-leave/west/bigger': {'ending': 'twin_greens'}},
+                'checklist_attempt': {'id': f'checklist-attempt-{account}'},
+            }
+        played = []
+
+        def run_one(engine, route, saved, account, headless):
+            played.append(account)
+            self.assertFalse(protected_pause(saved['accounts'][account]))
+            saved['accounts'][account].update(status='cooldown', next_run=now + 14400)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            path.write_text(json.dumps(state))
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.configuration', return_value={'accounts': BLUE_ACCOUNTS, 'blue_mode': True,
+                       'shadow_release_accounts': all_accounts}), \
+                 patch('dragonbot.__main__.time.time', return_value=now), \
+                 patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
+                 patch('playwright.sync_api.sync_playwright'), \
+                 patch('dragonbot.__main__.run_account', side_effect=run_one), \
+                 patch('dragonbot.__main__.notify') as notify:
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+            saved = load_state(path)
+        self.assertEqual(played, BLUE_ACCOUNTS)
+        self.assertEqual(saved['blue_round']['id'], round_id)
+        self.assertEqual(saved['checklist_replay'], state['checklist_replay'])
+        self.assertEqual(set(saved['released_checklist_shadows']['accounts']), set(all_accounts))
+        self.assertEqual(saved['accounts'][untouched]['next_run'], now + 3600)
+        self.assertEqual(saved['accounts'][untouched]['status'], 'cooldown')
+        for account in all_accounts:
+            self.assertFalse(protected_pause(saved['accounts'][account]))
+            self.assertEqual(saved['accounts'][account]['checklist_completed'], state['accounts'][account]['checklist_completed'])
+            self.assertEqual(saved['accounts'][account]['checklist_attempt'], state['accounts'][account]['checklist_attempt'])
+        notify.assert_not_called()
+
+    def test_release_archives_only_obsolete_shadow_alerts_and_runs_once(self):
+        old_alert = {'subject': 'Dragonkind protected choice is still paused',
+                     'body': f'Reason: {CHECKLIST_SHADOW_REASON}', 'retry_at': 10}
+        other_alert = {'subject': 'Dragonkind error; retry scheduled', 'body': 'Something else', 'retry_at': 20}
+        old_shadow = {'status': 'paused', 'reason': CHECKLIST_SHADOW_REASON,
+                      'notification_pending': True, 'notification_retry_at': 10, 'error_outbox': [old_alert, other_alert]}
+        blue_shadow = {'status': 'paused', 'reason': 'A Blue route story option mentions shadow'}
+        state = {'accounts': {'old': old_shadow, 'blue': blue_shadow}}
+        self.assertTrue(release_saved_checklist_shadows(state, ['old', 'blue']))
+        self.assertEqual(old_shadow['error_outbox'], [other_alert])
+        self.assertEqual(old_shadow['notification_retry_at'], 20)
+        self.assertEqual(state['released_checklist_shadows']['accounts']['old']['error_outbox'], [old_alert])
+        self.assertEqual(blue_shadow['status'], 'paused')
+        old_shadow.update(status='paused', reason=CHECKLIST_SHADOW_REASON)
+        self.assertFalse(release_saved_checklist_shadows(state, ['old', 'blue']))
+        self.assertTrue(protected_pause(old_shadow))

@@ -17,7 +17,7 @@ from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_label_ma
     accepted_route_is_complete, award_completion, fingerprint, next_route, reviewable_choices, route_key, select_stage,
     stages, start_attempt, story_matches, story_stage_for_menu)
 from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
-    replay_route, resume_archived_story, valid_earlier_story)
+    release_saved_checklist_shadows, replay_route, resume_archived_story, valid_earlier_story)
 from .replay_report import finish_verified_row, verified_row_credit
 from .blue_report import begin_blue_round, blue_pending_accounts, finish_blue_round, record_blue_result
 from .blue_route import BLUE_START, BLUE_TERMINALS, blue_expected, blue_review_candidates, choose_blue
@@ -95,6 +95,8 @@ def configuration():
         accounts = route.get('blue_accounts', [])
         if not accounts or len(set(accounts)) != len(accounts) or not set(accounts) <= set(route['accounts']):
             raise RuntimeError('Blue mode requires a distinct list of accounts from route.json')
+        if route.get('release_saved_checklist_shadows') is True:
+            route['shadow_release_accounts'] = route['accounts']
         route.update(accounts=accounts, blue_mode=True)
     return route
 
@@ -1775,6 +1777,12 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     if blue_mode and begin_blue_round(state, active_accounts):
         save_state(STATE, state)
         print('Starting the Blue Dragon route for the configured group.', flush=True)
+    release_accounts = route.get('shadow_release_accounts')
+    if blue_mode and release_accounts and release_saved_checklist_shadows(state, release_accounts):
+        save_state(STATE, state)
+        released = state['released_checklist_shadows']['accounts']
+        if released:
+            print('Cleared saved checklist Shadow pauses for: ' + ', '.join(released), flush=True)
     if not blue_mode and begin_replay(state, active_accounts):
         save_state(STATE, state)
         print('Starting a nine-account verification replay at row 1. Prior progress is archived.', flush=True)

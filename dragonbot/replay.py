@@ -4,9 +4,59 @@ from datetime import datetime
 from uuid import uuid4
 
 from .checklist import ROUTES, accepted_progress_matches
+from .retries import clear_retry_after_success
 
 
 REPLAY_ACCOUNT_COUNT = 9
+CHECKLIST_SHADOW_REASON = 'A post-tree story option mentions shadow'
+PAUSE_SUBJECTS = {'Dragonkind automation paused', 'Dragonkind protected choice is still paused'}
+
+
+def release_saved_checklist_shadows(state, accounts):
+    """Archive the owner's acknowledged checklist pauses once on the Blue handoff."""
+    if 'released_checklist_shadows' in state:
+        return False
+    released_at = datetime.now().astimezone()
+    archive = {}
+    for account in accounts:
+        record = state['accounts'].get(account, {})
+        if (record.get('status') != 'paused' or record.get('reason') != CHECKLIST_SHADOW_REASON
+                or record.get('pause_kind') in ('manual', 'unexpected_options')):
+            continue
+
+        saved = {'status': record['status'], 'reason': record['reason']}
+        for field in ('pause_scope', 'pause_kind', 'protected_reminder_at', 'tree_checkpoint_checks',
+                      'tree_checkpoint_observation', 'tree_checkpoint_screenshot', 'tree_checkpoint_screenshot_error',
+                      'notification_details'):
+            if field in record:
+                saved[field] = record.pop(field)
+        if record.get('last_error_screenshot'):
+            saved['last_error_screenshot'] = record['last_error_screenshot']
+
+        old_notices = []
+        pending = []
+        for notice in record.get('error_outbox', []):
+            if notice.get('subject') in PAUSE_SUBJECTS and CHECKLIST_SHADOW_REASON in notice.get('body', ''):
+                old_notices.append(notice)
+            else:
+                pending.append(notice)
+        if old_notices:
+            saved['error_outbox'] = old_notices
+            record['error_outbox'] = pending
+        if pending:
+            record.update(notification_pending=True, notification_retry_at=min(notice['retry_at'] for notice in pending))
+        elif record.get('notification_subject', 'Dragonkind automation paused') in PAUSE_SUBJECTS:
+            for field in ('notification_pending', 'notification_retry_at', 'notification_urgent',
+                          'notification_deferred', 'notification_subject', 'notification_body'):
+                if field in record:
+                    saved[field] = record.pop(field)
+
+        clear_retry_after_success(record)
+        record.update(status='cooldown' if record.get('next_run', 0) > released_at.timestamp() else 'pending', step=0)
+        archive[account] = saved
+
+    state['released_checklist_shadows'] = {'released_at': released_at.isoformat(), 'accounts': archive}
+    return True
 
 
 def begin_replay(state, accounts):

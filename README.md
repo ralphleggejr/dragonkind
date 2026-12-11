@@ -64,6 +64,8 @@ Blue outcomes are saved separately from the 20-row checklist. A run earns a Blue
 
 Unfamiliar menus use the existing email review and one-hour retry process. Shadow options still pause the account for manual review. To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
 
+The configured Blue handoff archives the previously acknowledged checklist Shadow pauses once for all nine accounts. The active Blue roster stays at three accounts. Saved cooldowns and checklist credits carry over, and a Shadow choice still present on the site triggers a new pause when the runner sees it.
+
 ### Nine-account verification replay
 
 The first service start with the nine configured accounts begins a fresh verification replay at row 1, `alone/east/smaller`. The previous credits and unfinished attempts are archived under `checklist_replay.prior_progress` in `data/state.json`. Existing site cooldowns, retries, protected pauses, and the story-choice catalog are retained. Restarting the service again resumes the same replay.
