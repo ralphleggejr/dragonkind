@@ -130,12 +130,12 @@ def _matches(labels, rule):
     return [BlueChoice(labels[index], rule.next_stage, index) for index in story_matches(labels, rule.alternatives)]
 
 
-def _sighting_menu_matches(scene, labels):
+def _guide_menu_matches(scene, labels):
     choices = SCENES[scene]['choices']
     if len(choices) != len(labels):
         return False
     indices = [story_matches(labels, (choice['label'], *choice.get('aliases', ()),
-                                      *_SIGHTING_CONTEXT_ALIASES.get(choice['label'], ()))) for choice in choices]
+                                      *_REVIEW_CONTEXT_ALIASES.get(choice['label'], ()))) for choice in choices]
     return all(len(match) == 1 for match in indices) and len({match[0] for match in indices}) == len(labels)
 
 
@@ -161,7 +161,7 @@ def blue_expected(stage):
 def blue_candidates(stage, labels):
     """Match visible choices against the expected stage and its menu evidence."""
     if stage == 'first_sighting':
-        return [match for scene, rule in _FIRST_SIGHTINGS if _sighting_menu_matches(scene, labels)
+        return [match for scene, rule in _FIRST_SIGHTINGS if _guide_menu_matches(scene, labels)
                 for match in _matches(labels, rule)]
     if stage == 'meadow':
         return _meadow_candidates(labels)
@@ -219,3 +219,9 @@ def choose_blue(stage, labels):
     if len(candidates) != 1:
         raise StoryPositionError(f'Expected one Blue route option at {stage.replace("_", " ")}, found {len(candidates)}')
     return candidates[0]
+
+
+def recognized_blue_menu(stage, labels):
+    """Require a complete guide menu before rechecking an unanswered review."""
+    return (stage in SCENES and not shadow(labels) and _guide_menu_matches(stage, labels)
+            and len(blue_candidates(stage, labels)) == 1)

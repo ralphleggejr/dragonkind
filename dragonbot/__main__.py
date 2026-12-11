@@ -20,7 +20,8 @@ from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_st
     release_saved_checklist_shadows, replay_route, resume_archived_story, valid_earlier_story)
 from .replay_report import finish_verified_row, verified_row_credit
 from .blue_report import begin_blue_round, blue_pending_accounts, finish_blue_round, record_blue_result
-from .blue_route import BLUE_START, BLUE_TERMINALS, blue_expected, blue_review_candidates, choose_blue
+from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_review_candidates,
+    choose_blue, recognized_blue_menu)
 from .review import ChoiceReviewRequired, REMINDER_SECONDS, new_review, review_body, review_key, review_scope
 from .review_mail import read_review_reply, review_message_id
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
@@ -1417,6 +1418,19 @@ def send_route_review(state, review, now):
     save_state(STATE, state)
 
 
+def saved_blue_menu_now_recognized(state, review, record):
+    attempt = record.get('blue_attempt') or {}
+    stage = review.get('stage')
+    if (not stage or 'expected' not in review or not attempt.get('id') or not review.get('blue_round_id')
+            or attempt.get('pending')
+            or attempt.get('id') != review.get('attempt_id') or attempt.get('stage') != stage
+            or attempt.get('round_id') != review.get('blue_round_id')
+            or review.get('blue_round_id') != state.get('blue_round', {}).get('id')):
+        return False
+    expected = f'Expected one Blue route option at {stage.replace("_", " ")}, found 0)'
+    return review['reason'].endswith(expected) and recognized_blue_menu(stage, review['options'])
+
+
 def poll_route_review(state, review, now):
     if review.get('answer') is not None:
         return
@@ -1439,6 +1453,9 @@ def poll_route_review(state, review, now):
             print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
     if answer == 'retry' or answer in review['allowed']:
         message = f'Accepted the route review reply for {account}.'
+    elif saved_blue_menu_now_recognized(state, review, record):
+        answer = 'retry'
+        message = f'The guide now recognizes the saved Blue menu for {account}. Rechecking the live story.'
     elif now >= review['retry_without_reply_at']:
         answer = 'timeout_retry'
         message = f'Route review timed out for {account}. Retrying without a reply when eligible.'

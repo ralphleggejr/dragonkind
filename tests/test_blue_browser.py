@@ -32,7 +32,11 @@ BROWN_RECIPE = [
                                        'Lower your eyes and hold still', 'Run and hope it didn’t see you']),
     ('Keep walking. The cadets are just as dangerous as the dragons today',
      ['Investigate the scream', 'Keep walking. The cadets are just as dangerous as the dragons today']),
-    ('Leave them to die', ['Take their weapons', 'Leave them to die', 'Use their belt as tourniquet']),
+    ('KEEP GOING. CLEARLY THEY’VE BEEN FOUND LACKING AND WEAK RIDERS THREATEN THE WING', [
+        'TAKE THE CADET’S WEAPONS AND CONTINUE ALONG YOUR WAY. GOOD STEEL SHOULDN’T GO TO WASTE',
+        'USE THE CADET’S OWN BELT AS A TOURNIQUET TO STAUNCH THE BLOOD FLOW AND WAIT FOR A WINGLEADER TO COME ALONG',
+        'KEEP GOING. CLEARLY THEY’VE BEEN FOUND LACKING AND WEAK RIDERS THREATEN THE WING',
+    ]),
 ]
 RED_RECIPE = [
     ('Lower your eyes in respect', ['Meet its gaze', 'Lower your eyes in respect', 'Hide behind a tree']),

@@ -1,7 +1,7 @@
 import unittest
 
 from dragonbot.blue_route import (BLUE_START, BLUE_TERMINALS, BlueChoice, blue_candidates, blue_expected,
-                                 blue_review_candidates, choose_blue)
+                                 blue_review_candidates, choose_blue, recognized_blue_menu)
 from dragonbot.core import StoryPositionError
 from dragonbot.threshing_guide import GUIDE, SCENES
 
@@ -91,6 +91,7 @@ class BlueRouteTests(unittest.TestCase):
             ('first_sighting', ['Run', 'Lower eyes and face it', 'Lower eyes and face it']),
             ('first_sighting', ['Lower eyes and retreat', 'Hide behind a boulder', 'Approach confidently']),
             ('brown_after_sighting', ['Investigate the scream']),
+            ('injured_cadet', ['Take their weapons', 'Keep going', 'Use their belt as tourniquet']),
             ('red_after_sighting', ['Ignore the scream']),
             ('bully_target', ['Ignore Dagger']),
             ('bully_aftermath', ['The Dragons will sort it']),
@@ -100,6 +101,14 @@ class BlueRouteTests(unittest.TestCase):
         ):
             with self.subTest(stage=stage, labels=labels), self.assertRaises(StoryPositionError):
                 choose_blue(stage, labels)
+
+    def test_injured_cadet_guide_matches_all_three_live_choices_in_any_order(self):
+        menu = [option['aliases'][0] for option in SCENES['injured_cadet']['choices']]
+        menu.reverse()
+        self.assertTrue(recognized_blue_menu('injured_cadet', menu))
+        self.assertEqual(choose_blue('injured_cadet', menu), BlueChoice(menu[1], 'fork_in_the_forest', 1))
+        self.assertFalse(recognized_blue_menu('injured_cadet', menu[1:]))
+        self.assertFalse(recognized_blue_menu('injured_cadet', ['Follow the shadow', *menu[1:]]))
 
     def test_review_can_offer_only_the_unmatched_option_in_a_verified_menu(self):
         cases = (

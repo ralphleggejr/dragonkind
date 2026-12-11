@@ -789,15 +789,24 @@
       "choices": [
         {
           "label": "Use their belt as tourniquet",
-          "next": "thorn_walk"
+          "next": "thorn_walk",
+          "aliases": [
+            "Use the cadet’s own belt as a tourniquet to staunch the blood flow and wait for a wingleader to come along"
+          ]
         },
         {
           "label": "Leave them to die",
-          "next": "thorn_walk"
+          "next": "thorn_walk",
+          "aliases": [
+            "Keep going. Clearly they’ve been found lacking and weak riders threaten the wing"
+          ]
         },
         {
           "label": "Take their weapons",
-          "next": "thorn_walk"
+          "next": "thorn_walk",
+          "aliases": [
+            "Take the cadet’s weapons and continue along your way. Good steel shouldn’t go to waste"
+          ]
         }
       ]
     },
