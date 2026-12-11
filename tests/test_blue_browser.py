@@ -1,0 +1,265 @@
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+from dragonbot.__main__ import BlueShadowReview, configure_page, follow_blue_route
+from dragonbot.blue_report import begin_blue_round
+from dragonbot.core import StoryPositionError
+
+
+ACCOUNT = 'reader@example.test'
+ROUTE = {'blue_mode': True, 'accounts': [ACCOUNT], 'cooldown_seconds': 14400}
+BLUE_SUCCESS = 'You bonded with a Blue dragon.'
+
+# Each menu contains its real alternatives, including the second, fatal "Do nothing".
+# Expected choices stay independent of their order in the browser.
+ENTRY_CHOICES = [
+    ('Enter the valley alone', ['Enter with two of your squadmates', 'Enter the valley alone',
+                                'Enter with one of your squadmates']),
+    ('Head toward the center of the forest', ['Head west toward the scent', 'Head east toward the roar',
+                                             'Head toward the center of the forest']),
+]
+BROWN_RECIPE = [
+    ('Lower your eyes and hold still', ['Lower your eyes and turn to face it',
+                                       'Lower your eyes and hold still', 'Run and hope it didn’t see you']),
+    ('Keep walking. The cadets are just as dangerous as the dragons today',
+     ['Investigate the scream', 'Keep walking. The cadets are just as dangerous as the dragons today']),
+    ('Leave them to die', ['Take their weapons', 'Leave them to die', 'Use their belt as tourniquet']),
+]
+RED_RECIPE = [
+    ('Lower your eyes in respect', ['Meet its gaze', 'Lower your eyes in respect', 'Hide behind a tree']),
+    ('Investigate the scream', ['Keep walking. The cadets are just as dangerous as the dragons today',
+                              'Investigate the scream']),
+    ('Help your squadmate', ['Leave them', 'Help your squadmate']),
+    ('Assess the situation', ['Put yourself in the middle', 'Assess the situation', 'Even the numbers']),
+    ('Engage the smaller cadet', ['Ignore Dagger', 'Engage the smaller cadet']),
+    ('End the lives of the bullies yourself', ['End the lives of the bullies yourself',
+                                               'The Dragons will sort it', 'Squadmate’s revenge']),
+    ('Walk farther into the forest', ['Walk toward the west', 'Walk farther into the forest',
+                                      'Walk toward the east']),
+]
+VALLEY_CHOICES = [
+    ('Continue', ['Continue']),
+    ('Continue toward the center of the valley', ['Find the tallest tree and climb for a better view',
+                                                  'Continue toward the center of the valley']),
+    ('Is not your dragon, leave', ['Is your dragon', 'Is not your dragon, leave']),
+    ('That was close', ['That was close']),
+]
+BLUE_CHOICES = [
+    ('Absolutely, Blue Dragon', ['Change to Brown', 'Absolutely, Blue Dragon', 'Change to Orange']),
+    ('Hold glare and advance', ['Lower gaze, advance', 'Hold glare and advance', 'Lower gaze, halt advance']),
+    ('Do nothing', ['Intervene and help', 'Do nothing']),
+    ('Hold glare and watch', ['Help the cadet', 'Hold glare and watch', 'Lower your eyes']),
+    ('Straighten your spine', ['Do nothing', 'Speak first', 'Straighten your spine']),
+    ('Launch yourself right', ['Hold steady', 'Launch yourself right']),
+    ('Bring down an empire', ['I want revenge', 'Defend the helpless', 'Bring down an empire', 'You already know']),
+    ('Move slowly forward', ['Seize chance to mount', 'Hold still', 'Move slowly forward']),
+]
+ORANGE_CHOICES = [
+    ('Absolutely sure Orange', ['On second thought…', 'Absolutely sure Orange']),
+    ('Run, this was a mistake', ['Run, this was a mistake', 'Roar right back at it']),
+]
+SETTINGS = {
+    'LOGIN_FLOW': 'recorded', 'PAGE_LOAD_TIMEOUT_SECONDS': '2',
+    'CHOICES_SELECTOR': 'button[data-page-next], label[for^="choice-"]',
+    'CHOICE_SUBMIT_SELECTOR': 'button[data-choices-submit][form="choices"]',
+    'DEATH_SELECTOR': '#terminal-death', 'DEATH_NARRATIVE_SELECTOR': '', 'DEATH_CONTINUE_SELECTOR': '',
+    'ROTUNDA_SELECTOR': 'a.onward[href="/rotunda"]', 'COOLDOWN_SELECTOR': '#cooldown-label',
+    'PROFILE_SELECTOR': 'button[popovertarget="profile"]', 'SIGN_OUT_SELECTOR': 'button.text-link',
+}
+
+
+def story_fixture(menus, meadow, late_option, result, hidden_first):
+    return '''<html><head><style>
+        label {display: block; margin: 0.5em 0}
+        form:not(:has(:checked)) + button[data-choices-submit] {display: none}
+        </style></head><body><script>
+        const menus = __MENUS__, meadow = __MEADOW__, lateOption = __LATE_OPTION__;
+        const hiddenFirst = __HIDDEN_FIRST__;
+        const result = __RESULT__;
+        let scene = 0;
+        function next() { scene++; draw(); }
+        function addChoice(form, text) {
+            const id = 'choice-' + form.children.length;
+            const input = document.createElement('input');
+            const label = document.createElement('label');
+            input.type = 'radio'; input.name = 'choice'; input.id = id; input.hidden = true;
+            label.htmlFor = id; label.textContent = text;
+            form.append(input, label);
+        }
+        function draw() {
+            if (scene === menus.length) {
+                document.body.innerHTML = result === 'Incinerated'
+                    ? '<span id="terminal-death">Incinerated</span>'
+                    : '<h1></h1>';
+                const heading = document.querySelector('h1');
+                if (heading) heading.textContent = result;
+                document.body.insertAdjacentHTML('beforeend', '<a class="onward" href="/rotunda">Continue</a>');
+                return;
+            }
+            if (menus[scene][0] === 'Continue') {
+                document.body.innerHTML = '<p>Walk for an hour and get pricked by a thorn.</p>' +
+                    '<button type="button" data-page-next onclick="next()">Continue</button>';
+                return;
+            }
+            document.body.innerHTML = '<form id="choices"></form>' +
+                '<button type="submit" form="choices" data-choices-submit>Next Scene</button>';
+            const form = document.getElementById('choices');
+            for (const text of menus[scene]) addChoice(form, text);
+            if (hiddenFirst && scene === 0) {
+                form.style.opacity = '0';
+                setTimeout(() => { form.style.opacity = '1'; }, 250);
+            }
+            if (lateOption && scene === meadow) {
+                setTimeout(() => { if (form.isConnected) addChoice(form, lateOption); }, 350);
+            }
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                const checked = form.querySelector(':checked');
+                if (!checked) return;
+                await window.captureChoice(checked.labels[0].textContent);
+                next();
+            });
+        }
+        draw();
+        </script></body></html>'''.replace('__MENUS__', json.dumps(menus)).replace(
+            '__MEADOW__', str(meadow)).replace('__LATE_OPTION__', json.dumps(late_option)).replace(
+            '__HIDDEN_FIRST__', json.dumps(hidden_first)).replace(
+            '__RESULT__', json.dumps(result))
+
+
+class BlueBrowserFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.driver = sync_playwright().start()
+        cls.addClassCleanup(cls.driver.stop)
+        executable = os.environ.get('TEST_CHROMIUM_PATH') or shutil.which('chromium')
+        cls.browser = cls.driver.chromium.launch(executable_path=executable, headless=True,
+                                                 args=['--disable-dev-shm-usage'])
+        cls.addClassCleanup(cls.browser.close)
+
+    def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False):
+        state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
+        begin_blue_round(state, [ACCOUNT])
+        requests, selected = [], []
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        context.expose_function('captureChoice', lambda label: selected.append(label))
+        deadline = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+
+        def site(intercept):
+            path = urlsplit(intercept.request.url).path
+            requests.append(path)
+            if path == '/archway':
+                body = '<button type="submit" onclick="location.href=\'/play\'">Brave Threshing</button>'
+            elif path == '/play':
+                body = story_fixture([menu for _, menu in steps], meadow, late_option, result, hidden_first)
+            elif path == '/rotunda':
+                body = ('<section class="cooldown"><p id="cooldown-label">You can brave Threshing again in</p>'
+                        f'<time data-countdown datetime="{deadline}">4 hours</time></section>'
+                        '<button popovertarget="profile">Profile</button><div id="profile" popover>'
+                        '<button class="text-link" onclick="location.href=\'/\'">Sign out</button></div>')
+            else:
+                body = '<label for="email">Email Address</label><input type="email" id="email">'
+            intercept.fulfill(content_type='text/html; charset=utf-8', body=body)
+
+        context.route('https://dragonkind.com/**', site)
+        page = context.new_page()
+        error = None
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, SETTINGS), \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.BLUE_MEADOW_OBSERVATION_SECONDS', 0.65):
+            configure_page(page)
+            page.goto('https://dragonkind.com/archway')
+            try:
+                follow_blue_route(page, ROUTE, state, ACCOUNT)
+            except StoryPositionError as exc:
+                error = exc
+            path = Path(directory) / 'state.json'
+            saved = json.loads(path.read_text()) if path.exists() else state
+        return saved, selected, requests, error
+
+    def test_red_sighting_uses_complete_blue_bonding_route(self):
+        prefix = ENTRY_CHOICES + RED_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('Approach the Blue', ['Approach the Orange', 'Approach the Blue', 'Approach the Brown'])]
+        steps += BLUE_CHOICES
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['outcome'], 'blue_bond')
+        self.assertIn('Blue dragon', result['evidence']['bond_text'])
+        self.assertEqual(state['accounts'][ACCOUNT].get('checklist_completed', {}), {})
+
+    def test_brown_sighting_falls_back_to_confirmed_orange_death(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('Approach the Orange', ['Approach the Brown', 'Approach the Orange'])] + ORANGE_CHOICES
+        state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=len(prefix))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['outcome'], 'orange_death')
+        self.assertTrue(result['evidence']['death_screen_seen'])
+        self.assertEqual(result['evidence']['source'], 'site_countdown')
+        self.assertEqual(requests[-2:], ['/rotunda', '/'])
+
+    def test_death_before_meadow_is_not_the_orange_fallback(self):
+        steps = ENTRY_CHOICES + BROWN_RECIPE[:1]
+        state, selected, requests, error = self.exercise(steps, 'Incinerated')
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['outcome'], 'died')
+        self.assertTrue(result['evidence']['death_screen_seen'])
+        self.assertEqual(requests[-2:], ['/rotunda', '/'])
+
+    def test_late_blue_option_wins_over_orange(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('Approach the Blue', ['Approach the Orange', 'Approach the Brown'])] + BLUE_CHOICES
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix), late_option='Approach the Blue')
+        self.assertIsNone(error)
+        self.assertIn('Approach the Blue', selected)
+        self.assertNotIn('Approach the Orange', selected)
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
+    def test_blue_route_waits_for_initial_labels_to_be_painted(self):
+        steps = ENTRY_CHOICES + BROWN_RECIPE[:1]
+        state, selected, _, error = self.exercise(steps, 'Incinerated', hidden_first=True)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'died')
+
+    def test_meadow_shadow_stops_before_the_orange_fallback(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('', ['Approach the Orange', 'Approach the Brown'])]
+        state, selected, _, error = self.exercise(steps, 'Incinerated', meadow=len(prefix), late_option='Follow the shadow')
+        self.assertIsInstance(error, BlueShadowReview)
+        self.assertIn('Follow the shadow', [option['text'] for option in error.options])
+        self.assertNotIn('Approach the Orange', selected)
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
+
+    def test_unknown_meadow_menu_has_no_choice_and_no_result(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('', ['Search the brush', 'Approach the Brown'])]
+        state, selected, requests, error = self.exercise(steps, 'End of attempt', meadow=len(prefix))
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertEqual(selected, [choice for choice, _ in prefix if choice != 'Continue'])
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
+        self.assertNotIn('/rotunda', requests)
+
+    def test_generic_result_cannot_prove_blue_bond(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('Approach the Blue', ['Approach the Blue', 'Approach the Orange', 'Approach the Brown'])]
+        steps += BLUE_CHOICES
+        state, selected, _, error = self.exercise(steps, 'End of attempt', meadow=len(prefix))
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertEqual(selected[-1], 'Move slowly forward')
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])

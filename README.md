@@ -56,6 +56,14 @@ cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh stop && git pu
 
 The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Docker remains available for Windows.
 
+### Blue Dragon mode
+
+The checked-in configuration runs the Blue Dragon route for `10249southlawncir@gmail.com`, `ralphlegge.code@gmail.com`, and `leggefamilyco@gmail.com`. It follows the PDF's complete Brown or Red forest-center recipe, continues into the valley, and declines the Red to reach the Meadow. If the Meadow offers Blue, the runner follows the documented Blue bonding choices. It watches a documented Brown-and-Orange menu for a late Blue option for 60 seconds before using the Orange death path.
+
+Blue outcomes are saved separately from the 20-row checklist. A run earns a Blue bond only after the final Blue choice and a visible bond result. A death counts as a completed attempt after the site confirms its cooldown. The scheduler sends one checklist email per completed round, including rounds with zero bonds. Accounts with a verified bond drop out of subsequent rounds. Existing saved cooldowns still apply.
+
+Unfamiliar menus use the existing email review and one-hour retry process. Shadow options still pause the account for manual review. To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
+
 ### Nine-account verification replay
 
 The first service start with the nine configured accounts begins a fresh verification replay at row 1, `alone/east/smaller`. The previous credits and unfinished attempts are archived under `checklist_replay.prior_progress` in `data/state.json`. Existing site cooldowns, retries, protected pauses, and the story-choice catalog are retained. Restarting the service again resumes the same replay.

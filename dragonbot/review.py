@@ -9,23 +9,40 @@ REMINDER_SECONDS = 3600
 
 
 class ChoiceReviewRequired(StoryPositionError):
-    def __init__(self, error, attempt, stage, options):
+    def __init__(self, error, attempt, stage, options, *, expected=None, allowed=None):
         super().__init__(str(error))
         self.attempt = attempt
         self.stage = stage
         self.options = options
+        self.expected = expected
+        self.allowed = allowed
 
 
-def new_review(state, account, reason, details, choice, retry_at):
-    replay = state['checklist_replay']
+def review_key(blue_mode):
+    return 'blue_review' if blue_mode else 'route_review'
+
+
+def review_scope(state, blue_mode):
+    if blue_mode:
+        current = state.get('blue_round')
+        return {'blue_round_id': current['id']} if current else {}
+    current = state.get('checklist_replay')
+    return {'replay_id': current['id'], 'row': current['row']} if current else {}
+
+
+def new_review(state, account, reason, details, choice, retry_at, blue_mode=False):
     review = {'token': token_hex(16), 'account': account, 'reason': reason,
-              'details': details, 'replay_id': replay['id'], 'row': replay['row'],
+              'details': details, **review_scope(state, blue_mode),
               'options': [], 'allowed': [], 'next_email_at': 0, 'retry_without_reply_at': retry_at}
     if choice:
         attempt = choice.attempt
-        review.update(attempt_id=attempt['id'], route=attempt['route'], stage=choice.stage,
-                      options=choice.options,
-                      allowed=reviewable_choices(choice.stage, attempt['route'], choice.options))
+        review.update(attempt_id=attempt['id'], stage=choice.stage, options=choice.options)
+        if choice.expected is not None:
+            review.update(expected=choice.expected, allowed=choice.allowed)
+        else:
+            # A saved checklist story can finish during the transition to Blue mode.
+            review.update(review_scope(state, False))
+            review.update(route=attempt['route'], allowed=reviewable_choices(choice.stage, attempt['route'], choice.options))
     return review
 
 
@@ -33,13 +50,14 @@ def review_body(review):
     lines = [f"Account: {review['account']}", f"Error: {review['reason']}",
              'The runner will retry this account in one hour if you do not reply. Site cooldowns still apply.']
     if review.get('stage'):
-        stage, route = review['stage'], review['route']
-        options = alternatives(stage, route)
-        if isinstance(options[0], tuple):
+        stage, route = review['stage'], review.get('route')
+        options = review['expected'] if 'expected' in review else alternatives(stage, route)
+        if options and isinstance(options[0], tuple):
             options = tuple(group[0] for group in options)
-        lines.extend(('', f'Expected route: {route_key(route)}', f'Expected stage: {stage}',
+        name = route_key(route) if route else 'Blue Dragon'
+        lines.extend(('', f'Expected route: {name}', f'Expected stage: {stage}',
                       f'Expected action: {" / ".join(options)}', 'Options on the page:'))
-        guidance = sighting_guidance(route, review['options']) if stage == 'sighting' else ()
+        guidance = sighting_guidance(route, review['options']) if route and stage == 'sighting' else ()
         for index, label in enumerate(review['options'], 1):
             outcome = guidance[index - 1].get('outcome') if guidance else None
             suffix = f' — Guide: {outcome}' if outcome else ''
