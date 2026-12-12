@@ -62,7 +62,11 @@ The checked-in configuration runs the Blue Dragon route for `10249southlawncir@g
 
 Blue outcomes are saved separately from the 20-row checklist. A run earns a Blue bond only after the final Blue choice and a visible bond result. A death counts as a completed attempt after the site confirms its cooldown. The scheduler sends one checklist email per completed round, including rounds with zero bonds. Accounts with a verified bond drop out of subsequent rounds. Existing saved cooldowns still apply.
 
-Unfamiliar menus use the existing email review and one-hour retry process. Shadow options still pause the account for manual review. To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
+The runner checks unfamiliar wording against the machine-readable PDF guide in `dragonbot/threshing_options.json`. It can choose a paraphrase when the full visible menu maps uniquely to the expected scene. To let it ask OpenAI about wording it still cannot match, set `OPENAI_API_KEY` in your local `.env` and restart. It sends only the scene ID and the guide and live choice labels. The response must match the known choices and preserve the action defined by the guide. `DRAGONBOT_OPENAI_MODEL` optionally overrides the default `gpt-4.1-mini`.
+
+The round checklist email lists choices made with the wording fallback and any unresolved OpenAI lookups. Ambiguous menus, unavailable advice, and requests OpenAI cannot resolve use the existing email review and one-hour retry. Shadow options still pause the account for manual review.
+
+To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
 
 The configured Blue handoff archives the previously acknowledged checklist Shadow pauses once for all nine accounts. The active Blue roster stays at three accounts. Saved cooldowns and checklist credits carry over, and a Shadow choice still present on the site triggers a new pause when the runner sees it.
 

@@ -19,13 +19,15 @@ from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_label_ma
 from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
     release_saved_checklist_shadows, replay_route, resume_archived_story, valid_earlier_story)
 from .replay_report import finish_verified_row, verified_row_credit
-from .blue_report import begin_blue_round, blue_pending_accounts, finish_blue_round, record_blue_result
-from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_review_candidates,
+from .blue_report import (begin_blue_round, blue_pending_accounts, finish_blue_round,
+    record_blue_guide_event, record_blue_result)
+from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_guide_fallback, blue_review_candidates,
     choose_blue, recognized_blue_menu)
 from .review import ChoiceReviewRequired, REMINDER_SECONDS, new_review, review_body, review_key, review_scope
 from .review_mail import read_review_reply, review_message_id
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
+from .guide_advisor import advise_guide_menu
 from .checkpoint_images import (ScreenshotEvidenceError, image_root,
     save_checkpoint_png, read_checkpoint_png, prune_checkpoint_images)
 
@@ -1079,7 +1081,20 @@ def follow_checklist(page, route, state, account, rechecking_open_menu=False):
 
 
 def blue_menu_snapshot(page, group, stage):
-    snapshot = checkpoint_snapshot(page, group)
+    snapshot = (checkpoint_snapshot(page, None) if group is None else group.evaluate(
+        '(group) => group.isConnected ? (' + CHOICE_OPTIONS_JS + ')(group) : null'))
+    if snapshot is None:
+        # A lookup can give the page time to replace the form. Inspect its live
+        # replacement for Shadow before rejecting the stale choice.
+        live_group = tree_choice_group(page, story_control_snapshot(page))
+        try:
+            live = checkpoint_snapshot(page, live_group)
+            if shadow(option['text'] for option in live['options']):
+                raise BlueShadowReview(stage, live['options'])
+        finally:
+            if live_group is not None:
+                live_group.dispose()
+        raise StoryPositionError('The Blue route menu was replaced while checking its choices')
     if shadow(option['text'] for option in snapshot['options']):
         raise BlueShadowReview(stage, snapshot['options'])
     return snapshot
@@ -1120,6 +1135,7 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
     history = StoryOptionHistory(STATE.with_name('story-options.json'))
     bond_marker = page.get_by_text(BLUE_BOND_RESULT).filter(visible=True)
     meadow_observed = False
+    advisor = advise_guide_menu if os.environ.get('OPENAI_API_KEY', '').strip() else None
     onward_labels = {normalized(label) for label in (*ENTRY, 'Continue')}
     for _ in range(70):
         wait_story_ready(page, allow_result=True, result_marker=bond_marker)
@@ -1201,6 +1217,7 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
 
             saved_review = state.get('blue_review', {})
             answer = saved_review.get('answer')
+            choice_source = None
             try:
                 if type(answer) is int and 'expected' in saved_review:
                     if (saved_review['account'] != account or saved_review['blue_round_id'] != round_id
@@ -1214,7 +1231,20 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
                         raise StoryPositionError('The approved Blue route choice is unavailable')
                     selection = matched[0]
                 else:
-                    selection = choose_blue(stage, labels)
+                    try:
+                        selection = choose_blue(stage, labels)
+                    except StoryPositionError:
+                        if (advisor and stage == 'meadow' and len(labels) == 2 and not meadow_observed
+                                and not any(re.search(r'\bblue\b', normalized(label)) for label in labels)):
+                            # Look for a late Blue choice before consulting on an Orange fallback.
+                            meadow_observed = observe_blue_meadow(page, group)
+                            continue
+                        selection, choice_source = blue_guide_fallback(stage, labels, advisor)
+                        if selection is None:
+                            if choice_source and record_blue_guide_event(
+                                    state, account, stage, choice_source, 'unresolved'):
+                                save_state(STATE, state)
+                            raise
             except StoryPositionError as error:
                 allowed = [choice.choice_index + 1 for choice in blue_review_candidates(stage, labels)
                            if menu.count(normalized(choice.label)) == 1]
@@ -1237,12 +1267,21 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
                     save_state(STATE, state)
 
             print(f'Story choice for {account} (Blue route, {stage}): {selection.label}', flush=True)
-            execute_choice(page, target, before_action=before_action)
+            try:
+                if choice_source == 'openai' and group is not None:
+                    before_action('after lookup')
+                execute_choice(page, target, before_action=before_action)
+            except Exception:
+                if choice_source == 'openai' and record_blue_guide_event(state, account, stage, choice_source, 'unresolved'):
+                    save_state(STATE, state)
+                raise
             attempt['accepted'].append({'stage': stage, 'label': selection.label})
             attempt['stage'] = selection.next_stage
             attempt.pop('pending', None)
             if saved_review.get('answer') is not None:
                 state.pop('blue_review')
+            if choice_source:
+                record_blue_guide_event(state, account, stage, choice_source, 'selected', selection.label)
             record['step'] = len(attempt['accepted'])
             save_state(STATE, state)
             rechecking_open_menu = False

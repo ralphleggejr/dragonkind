@@ -11,6 +11,7 @@ OUTCOME_LINES = {
     'orange_death': (' ', 'Died at the Orange dragon'),
     'died': (' ', 'Died before bonding'),
 }
+GUIDE_SOURCES = {'guide': 'PDF guide', 'openai': 'OpenAI'}
 
 
 def _new_blue_round(number, accounts):
@@ -79,6 +80,26 @@ def record_blue_result(state, account, outcome, attempt_id, evidence):
     return True
 
 
+def record_blue_guide_event(state, account, stage, source, status, label=None):
+    """Keep each distinct choice lookup for the current Blue round report."""
+    if account not in blue_pending_accounts(state) or not isinstance(stage, str) or not stage.strip():
+        return False
+    if not isinstance(source, str) or source not in GUIDE_SOURCES or status not in ('selected', 'unresolved'):
+        return False
+    event = {'account': account, 'stage': ' '.join(stage.split()), 'source': source, 'status': status}
+    if status == 'selected':
+        if not isinstance(label, str) or not label.strip():
+            return False
+        event['label'] = ' '.join(label.split())
+    elif label is not None:
+        return False
+    events = state['blue_round'].setdefault('guide_events', [])
+    if event in events:
+        return False
+    events.append(event)
+    return True
+
+
 def finish_blue_round(state, path, notify, recipient, retry_seconds, now):
     """Send one report for a complete round, then open the round for remaining accounts."""
     current = state.get('blue_round')
@@ -98,6 +119,14 @@ def finish_blue_round(state, path, notify, recipient, retry_seconds, now):
     for account in accounts:
         mark, label = OUTCOME_LINES[results[account]['outcome']]
         lines.append(f'[{mark}] {account} — {label}')
+    if current.get('guide_events'):
+        lines.extend(('', 'Choice lookups'))
+        for event in current['guide_events']:
+            source = GUIDE_SOURCES[event['source']]
+            stage = event['stage'].replace('_', ' ')
+            action = (f'Used {source} to select “{event["label"]}”.' if event['status'] == 'selected'
+                      else f'{source} could not verify a choice.')
+            lines.append(f'- {event["account"]} — {stage} — {action}')
 
     current['report_retry_at'] = now + retry_seconds
     save_state(path, state)

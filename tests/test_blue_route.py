@@ -1,6 +1,6 @@
 import unittest
 
-from dragonbot.blue_route import (BLUE_START, BLUE_TERMINALS, BlueChoice, blue_candidates, blue_expected,
+from dragonbot.blue_route import (BLUE_START, BLUE_TERMINALS, BlueChoice, blue_candidates, blue_expected, blue_guide_fallback,
                                  blue_review_candidates, choose_blue, recognized_blue_menu)
 from dragonbot.core import StoryPositionError
 from dragonbot.threshing_guide import GUIDE, SCENES
@@ -123,6 +123,55 @@ class BlueRouteTests(unittest.TestCase):
                 self.assertEqual(blue_review_candidates(stage, labels), [BlueChoice(labels[index], next_stage, index)])
                 with self.assertRaises(StoryPositionError):
                     choose_blue(stage, labels)
+
+    def test_guide_matches_paraphrases_in_complete_menus_without_an_api_call(self):
+        cases = (
+            ('first_sighting', ['Run', 'Look down and stay motionless', 'Lower eyes and face it'], 'brown_after_sighting', 1),
+            ('red_valley_bonding', ['This is not your dragon. Back away.', 'Is your dragon'], 'red_valley_departure', 0),
+            ('blue_dragon_mount', ['Hold still', 'Take a careful step forward', 'Seize chance to mount'], 'blue_result', 1),
+            ('meadow', ['Walk toward the Blue dragon', 'Approach the Orange', 'Approach the Brown'], 'blue_dragon_bonding', 0),
+        )
+        for stage, labels, next_stage, index in cases:
+            with self.subTest(stage=stage):
+                self.assertEqual(blue_guide_fallback(stage, labels, self.fail),
+                                 (BlueChoice(labels[index], next_stage, index), 'guide'))
+                self.assertTrue(recognized_blue_menu(stage, labels))
+
+    def test_advisor_must_preserve_known_choices_and_cannot_override_the_route(self):
+        labels = ['Hold still', 'Edge forward with care', 'Seize chance to mount']
+        stage = 'blue_dragon_mount'
+        calls = []
+
+        def advise(scene, guide_labels, visible):
+            calls.append((scene, guide_labels, visible))
+            return (2, 1, 0)
+
+        self.assertEqual(blue_guide_fallback(stage, labels, advise), (BlueChoice(labels[1], 'blue_result', 1), 'openai'))
+        self.assertEqual(calls, [(stage, ('Seize chance to mount', 'Move slowly forward', 'Hold still'), tuple(labels))])
+        for wrong_mapping in (None, (1, 2, 0), (2, 1, 1)):
+            self.assertEqual(blue_guide_fallback(stage, labels, lambda *_: wrong_mapping), (None, 'openai'))
+        for label in ('Do not move slowly forward', 'Move forward quickly'):
+            menu = [labels[0], label, labels[2]]
+            self.assertEqual(blue_guide_fallback(stage, menu, advise), (None, 'openai'))
+            self.assertEqual(blue_review_candidates(stage, menu), [])
+
+    def test_advisor_cannot_choose_from_a_shadow_or_incomplete_menu_or_disguise_blue_as_orange(self):
+        for labels in (['Hold still', 'Edge forward'], ['Follow the shadow', 'Hold still', 'Seize chance to mount'],
+                       ['Hold still', 'Hold still', 'Edge forward']):
+            self.assertEqual(blue_guide_fallback('blue_dragon_mount', labels, self.fail), (None, None))
+        labels = ['Approach the Brown', 'Step up to the Blue dragon']
+        self.assertEqual(blue_guide_fallback('meadow', labels, lambda *_: (0, 1)),
+                         (BlueChoice(labels[1], 'blue_dragon_bonding', 1), 'openai'))
+        self.assertEqual(blue_guide_fallback('meadow', ['Approach the Brown', 'Attack the Blue dragon'],
+                                            lambda *_: (0, 1)), (None, 'openai'))
+        self.assertEqual(blue_guide_fallback('meadow', ['Approach the Brown', 'Step up to the dragon'], self.fail),
+                         (None, None))
+
+    def test_model_mapping_cannot_invert_the_gaze_or_red_valley_actions(self):
+        labels = ['Lower gaze, halt advance', 'Advance while looking away', 'Lower gaze, advance']
+        self.assertEqual(blue_guide_fallback('blue_dragon_approach', labels, lambda *_: (1, 0, 2)), (None, 'openai'))
+        labels = ['Is your dragon', 'This is your dragon! Leave now to get ready to bond']
+        self.assertEqual(blue_guide_fallback('red_valley_bonding', labels, lambda *_: (0, 1)), (None, 'openai'))
 
     def test_review_rejects_ambiguous_unrecognized_and_protected_menus(self):
         for stage, labels in (

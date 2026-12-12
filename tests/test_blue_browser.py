@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from dragonbot.__main__ import BlueShadowReview, configure_page, follow_blue_route
+from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, follow_blue_route,
+                               story_control_snapshot, tree_choice_group)
 from dragonbot.blue_report import begin_blue_round
 from dragonbot.core import StoryPositionError
 
@@ -153,6 +154,11 @@ class BlueBrowserFlow(unittest.TestCase):
                                                  args=['--disable-dev-shm-usage'])
         cls.addClassCleanup(cls.browser.close)
 
+    def setUp(self):
+        environment = patch.dict(os.environ, {'OPENAI_API_KEY': ''})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False):
         state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
         begin_blue_round(state, [ACCOUNT])
@@ -206,6 +212,57 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertIn('Blue dragon', result['evidence']['bond_text'])
         self.assertEqual(state['accounts'][ACCOUNT].get('checklist_completed', {}), {})
 
+    def test_uses_guide_and_openai_wording_matches_in_order_and_saves_them_for_the_report(self):
+        red_exit = 'This is not your dragon. Back away.'
+        aim_for_blue = 'Walk toward the Blue dragon'
+        coast_to_meadow = VALLEY_CHOICES[:2] + [(red_exit, ['Is your dragon', red_exit])] + VALLEY_CHOICES[3:]
+        prefix = ENTRY_CHOICES + RED_RECIPE + coast_to_meadow
+        mount = 'Edge forward with care'
+        steps = (prefix + [(aim_for_blue, ['Approach the Brown', aim_for_blue, 'Approach the Orange'])]
+                 + BLUE_CHOICES[:-1] + [(mount, ['Hold still', 'Seize chance to mount', mount])])
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture-key'}), \
+             patch('dragonbot.__main__.advise_guide_menu', return_value=(1, 2, 0)) as advise:
+            state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        advise.assert_called_once_with('blue_dragon_mount', ('Seize chance to mount', 'Move slowly forward', 'Hold still'),
+                                       ('Hold still', 'Seize chance to mount', mount))
+        self.assertEqual([(event['stage'], event['source'], event['label'])
+                          for event in state['blue_round']['guide_events']], [
+            ('red_valley_bonding', 'guide', red_exit), ('meadow', 'guide', aim_for_blue),
+            ('blue_dragon_mount', 'openai', mount),
+        ])
+
+    def test_unresolved_openai_lookup_stays_on_the_live_menu_and_is_saved_for_the_report(self):
+        steps = ENTRY_CHOICES[:1] + [('', ['East towards the roar', 'Wait here', 'West towards the scent'])]
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture-key'}), \
+             patch('dragonbot.__main__.advise_guide_menu', return_value=None) as advise:
+            state, selected, requests, error = self.exercise(steps, BLUE_SUCCESS)
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertEqual(selected, [steps[0][0]])
+        self.assertNotIn('/rotunda', requests)
+        advise.assert_called_once()
+        self.assertEqual(state['blue_round']['guide_events'], [
+            {'account': ACCOUNT, 'stage': 'alone_direction', 'source': 'openai', 'status': 'unresolved'},
+        ])
+
+    def test_replaced_form_is_checked_for_shadow_before_using_advice(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        menu = [['Is your dragon', 'Walk away from the Red']]
+        with patch.dict(os.environ, SETTINGS):
+            page.set_content(story_fixture(menu, -1, None, BLUE_SUCCESS, False))
+            group = tree_choice_group(page, story_control_snapshot(page))
+            self.addCleanup(group.dispose)
+            page.evaluate("""() => {
+                const form = document.getElementById('choices');
+                const nextForm = form.cloneNode(true);
+                addChoice(nextForm, 'Follow the shadow');
+                form.replaceWith(nextForm);
+            }""")
+            with self.assertRaises(BlueShadowReview):
+                blue_menu_snapshot(page, group, 'red_valley_bonding')
+
     def test_brown_sighting_falls_back_to_confirmed_orange_death(self):
         prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
         steps = prefix + [('Approach the Orange', ['Approach the Brown', 'Approach the Orange'])] + ORANGE_CHOICES
@@ -230,11 +287,16 @@ class BlueBrowserFlow(unittest.TestCase):
 
     def test_late_blue_option_wins_over_orange(self):
         prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
-        steps = prefix + [('Approach the Blue', ['Approach the Orange', 'Approach the Brown'])] + BLUE_CHOICES
-        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix), late_option='Approach the Blue')
+        orange = 'Close the distance to the Orange dragon'
+        steps = prefix + [('Approach the Blue', [orange, 'Approach the Brown'])] + BLUE_CHOICES
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture-key'}), \
+             patch('dragonbot.__main__.advise_guide_menu') as advise:
+            state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix),
+                                                      late_option='Approach the Blue')
         self.assertIsNone(error)
         self.assertIn('Approach the Blue', selected)
-        self.assertNotIn('Approach the Orange', selected)
+        self.assertNotIn(orange, selected)
+        advise.assert_not_called()
         self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
 
     def test_blue_route_waits_for_initial_labels_to_be_painted(self):

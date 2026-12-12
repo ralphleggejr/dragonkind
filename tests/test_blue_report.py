@@ -4,7 +4,9 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock
 
-from dragonbot.blue_report import begin_blue_round, blue_pending_accounts, finish_blue_round, record_blue_result
+from dragonbot.blue_report import (
+    begin_blue_round, blue_pending_accounts, finish_blue_round, record_blue_guide_event, record_blue_result,
+)
 from dragonbot.core import load_state
 
 
@@ -82,6 +84,8 @@ class BlueReport(unittest.TestCase):
         self.notify.assert_called_once()
 
     def test_failed_delivery_persists_results_and_retries_after_restart(self):
+        event = {'account': ACCOUNTS[0], 'stage': 'meadow', 'source': 'openai', 'status': 'unresolved'}
+        self.assertTrue(record_blue_guide_event(self.state, **event))
         for account in ACCOUNTS:
             self.assertTrue(self.result(account))
         current_id = self.state['blue_round']['id']
@@ -98,6 +102,7 @@ class BlueReport(unittest.TestCase):
         self.state = load_state(self.path)
         self.assertFalse(begin_blue_round(self.state, ACCOUNTS))
         self.assertEqual(blue_pending_accounts(self.state), [])
+        self.assertEqual(self.state['blue_round']['guide_events'], [event])
         self.assertFalse(self.report(now=NOW + 59))
         self.notify.assert_called_once()
         self.notify.side_effect = None
@@ -107,7 +112,42 @@ class BlueReport(unittest.TestCase):
         stored = load_state(self.path)
         self.assertEqual(stored['blue_round']['number'], 2)
         self.assertEqual(stored['blue_round_history'][0]['id'], current_id)
+        self.assertEqual(stored['blue_round_history'][0]['guide_events'], [event])
         self.assertNotIn('report_retry_at', stored['blue_round_history'][0])
+
+    def test_choice_lookups_include_verified_selections_and_unresolved_consultations(self):
+        first, second = ACCOUNTS[:2]
+        self.assertTrue(record_blue_guide_event(self.state, first, 'red_valley_bonding', 'guide',
+                                               'selected', 'Leave the Red'))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'red_valley_bonding', 'guide',
+                                                'selected', '  Leave the Red '))
+        self.assertTrue(record_blue_guide_event(self.state, first, 'meadow', 'openai', 'unresolved'))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'meadow', 'openai', 'unresolved'))
+        self.assertTrue(record_blue_guide_event(self.state, second, 'blue_dragon_mount', 'openai',
+                                               'selected', 'Move slowly forward'))
+        for account in ACCOUNTS:
+            self.assertTrue(self.result(account))
+        self.assertTrue(self.report())
+        _, body = self.notify.call_args.args
+        self.assertEqual(body.splitlines()[-5:], [
+            '', 'Choice lookups',
+            f'- {first} — red valley bonding — Used PDF guide to select “Leave the Red”.',
+            f'- {first} — meadow — OpenAI could not verify a choice.',
+            f'- {second} — blue dragon mount — Used OpenAI to select “Move slowly forward”.',
+        ])
+        stored = load_state(self.path)
+        self.assertNotIn('guide_events', stored['blue_round'])
+        self.assertEqual(len(stored['blue_round_history'][0]['guide_events']), 3)
+
+    def test_guide_events_require_an_unfinished_participant_and_valid_evidence(self):
+        first = ACCOUNTS[0]
+        self.assertFalse(record_blue_guide_event(self.state, 'other@example.com', 'meadow', 'guide', 'unresolved'))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'meadow', 'email', 'unresolved'))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'meadow', 'openai', 'selected'))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'meadow', 'openai', 'unresolved', 'Guess'))
+        self.assertTrue(self.result(first))
+        self.assertFalse(record_blue_guide_event(self.state, first, 'meadow', 'openai', 'unresolved'))
+        self.assertNotIn('guide_events', self.state['blue_round'])
 
     def test_confirmed_bonds_are_retired_even_without_cooldowns(self):
         first, *others = ACCOUNTS
