@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 from .core import load_state, save_state, shadow, login_request_summary, refresh_global_pause, retry_login_rejections, normalized, resume_story_failures, StoryPositionError
 from .mail import highwater, inbox, notify, wait_code
+from .macos_updates import update_requested
 from .runtime import AlreadyRunningError, account_deadline, next_attempt, state_lock
 from .story_options import StoryOptionHistory
 from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_label_matches, accepted_progress_index,
@@ -1628,6 +1629,9 @@ def wait_for_reply_with_browser(page, route, state, account):
                 finally:
                     if group is not None:
                         group.dispose()
+            if update_requested(STATE):
+                print('Mac update requested. The open story review is saved for the restart.', flush=True)
+                return False
             poll_route_review(state, review, now)
             if page.is_closed():
                 break
@@ -1868,6 +1872,9 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     print('Browser mode: ' + ('headless (no visible windows).' if headless else 'visible Chromium.'), flush=True)
     last_schedule = None
     while True:
+        if update_requested(STATE):
+            print('Mac update requested. The browser is closed and the runner is ready to restart.', flush=True)
+            return
         retry_pending_notifications(state, active_accounts)
         now = time.time()
         scope = review_scope(state, blue_mode)
@@ -1914,6 +1921,8 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
             # No browser or Playwright driver is kept alive during the cooldown wait.
             with sync_playwright() as playwright:
                 for account in pending_accounts:
+                    if update_requested(STATE):
+                        return
                     record = state['accounts'].get(account, {})
                     if record.get('status') == 'paused' or account_deadline(record) > time.time():
                         continue

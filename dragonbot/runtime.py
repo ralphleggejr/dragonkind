@@ -8,8 +8,8 @@ class AlreadyRunningError(RuntimeError):
 
 
 @contextmanager
-def state_lock(state_path):
-    path = Path(state_path).with_name('runner.lock')
+def state_lock(state_path, *, lock_name='runner.lock'):
+    path = Path(state_path).with_name(lock_name)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a+b') as stream:
         if os.name == 'nt':

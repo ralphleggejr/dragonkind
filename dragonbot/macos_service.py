@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from .runtime import state_lock
+from .macos_updates import LABEL as UPDATE_LABEL, update_agent_definition, update_password
 
 
 LABEL = 'com.dragonkind.dragonbot'
@@ -54,6 +55,20 @@ def bootout_if_loaded(target):
         launchctl('bootout', target)
 
 
+def write_definition(plist, definition):
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=plist.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            plistlib.dump(definition, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, plist)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def manage(action, project, headless=False):
     if platform.system() != 'Darwin':
         raise RuntimeError('This service installer requires macOS. Use Docker Compose on Windows.')
@@ -62,6 +77,27 @@ def manage(action, project, headless=False):
     domain = f'gui/{os.getuid()}'
     target = f'{domain}/{LABEL}'
     plist = home / 'Library/LaunchAgents' / f'{LABEL}.plist'
+    if action == 'install-email-updates':
+        validate_location(project, home)
+        if not plist.is_file() or not (project / '.venv/bin/python').is_file():
+            raise RuntimeError('Install the Dragonkind service before enabling email updates.')
+        installed = plistlib.loads(plist.read_bytes())
+        if installed.get('WorkingDirectory') != str(project):
+            raise RuntimeError('Enable email updates from the checkout used by the installed Dragonkind service.')
+        if not update_password(project):
+            raise RuntimeError('Set UPDATE_MAIL_PASSWORD for rjl9.code@gmail.com in the local .env first.')
+        update_target = f'{domain}/{UPDATE_LABEL}'
+        update_plist = plist.with_name(f'{UPDATE_LABEL}.plist')
+        (project / 'data').mkdir(exist_ok=True)
+        if launchctl('print', update_target, required=False).returncode == 0:
+            print('Email update helper is already installed and loaded.')
+            return
+        write_definition(update_plist, update_agent_definition(project))
+        launchctl('enable', update_target)
+        launchctl('bootstrap', domain, str(update_plist))
+        print('Email update helper installed. Look for the Dragonkind update email in rjl9.code@gmail.com.')
+        print(f'Log: {project / "data/mac-email-update.log"}')
+        return
     if action == 'install':
         validate_location(project, home)
         if not (project / '.env').is_file():
@@ -70,18 +106,7 @@ def manage(action, project, headless=False):
             raise RuntimeError('Prepare the Python environment with: bash scripts/service-mac.sh install')
         bootout_if_loaded(target)
         with state_lock(project / 'data/state.json'):
-            definition = service_definition(project, headless)
-            plist.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=plist.parent, delete=False) as stream:
-                temporary = Path(stream.name)
-                try:
-                    plistlib.dump(definition, stream)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                    os.chmod(temporary, 0o600)
-                    os.replace(temporary, plist)
-                finally:
-                    temporary.unlink(missing_ok=True)
+            write_definition(plist, service_definition(project, headless))
         launchctl('enable', target)
         launchctl('bootstrap', domain, str(plist))
         print('Background service installed and started: ' + ('headless.' if headless else 'visible Chromium.'))
@@ -111,7 +136,8 @@ def manage(action, project, headless=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['install', 'start', 'stop', 'status'], nargs='?', default='status')
+    parser.add_argument('action', choices=['install', 'start', 'stop', 'status', 'install-email-updates'],
+                        nargs='?', default='status')
     parser.add_argument('--headless', action='store_true')
     args = parser.parse_args()
     if args.headless and args.action != 'install':
