@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, follow_blue_route,
-                               story_control_snapshot, tree_choice_group)
+                               observe_blue_meadow, story_control_snapshot, tree_choice_group)
 from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import StoryPositionError
 
@@ -29,9 +29,14 @@ ENTRY_CHOICES = [
     ('Head toward the center of the forest', ['Head west toward the scent', 'Head east toward the roar',
                                              'Head toward the center of the forest']),
 ]
-BROWN_RECIPE = [
-    ('Lower your eyes and hold still', ['Lower your eyes and turn to face it',
-                                       'Lower your eyes and hold still', 'Run and hope it didn’t see you']),
+BROWN_SIGHTING = (
+    'Lower your eyes and hold still',
+    ['Lower your eyes and turn to face it', 'Lower your eyes and hold still', 'Run and hope it didn’t see you'],
+)
+DEEPER_INTO_FOREST = ('Head deeper into the forest', ['Head deeper into the forest'])
+BROWN_TARGET_RECIPE = [
+    BROWN_SIGHTING,
+    DEEPER_INTO_FOREST,
     ('Keep walking. The cadets are just as dangerous as the dragons today',
      ['Investigate the scream', 'Keep walking. The cadets are just as dangerous as the dragons today']),
     ('KEEP GOING. CLEARLY THEY’VE BEEN FOUND LACKING AND WEAK RIDERS THREATEN THE WING', [
@@ -52,6 +57,26 @@ RED_RECIPE = [
     ('Walk farther into the forest', ['Walk toward the west', 'Walk farther into the forest',
                                       'Walk toward the east']),
 ]
+BLUE_RECIPE_AFTER_BROWN = [
+    BROWN_SIGHTING,
+    DEEPER_INTO_FOREST,
+    ('Investigate the scream', ['Keep walking. The cadets are just as dangerous as the dragons today',
+                               'Investigate the scream']),
+    ('Help your squadmate', ['Play it safe and leave them to their own defense so you can find your dragon',
+                             'Help your squadmate']),
+    ('Pause to assess the situation even though it may risk your squadmate’s life', [
+        'Unsheathe your weapon and charge between the bigger cadet and your squadmate',
+        'Pause to assess the situation even though it may risk your squadmate’s life',
+        'Charge the other cadet to even out the numbers',
+    ]),
+    ('Engage the smaller cadet', ['Daggers or not, your squadmate is in danger, so you charge the bigger cadet',
+                                  'Engage the smaller cadet']),
+    ('End the lives of the bullies yourself', ['Allow your squadmate to exact their own revenge',
+                                               'End the lives of the bullies yourself',
+                                               'Leave the bullies alive. The dragons will sort them out']),
+    ('Walk farther into the forest', ['Walk toward the west', 'Walk farther into the forest',
+                                      'Walk toward the east']),
+]
 VALLEY_CHOICES = [
     ('Continue', ['Continue']),
     ('Continue toward the center of the valley', ['Find the tallest tree and climb for a better view',
@@ -62,6 +87,7 @@ VALLEY_CHOICES = [
     ]),
     ('That was close', ['That was close']),
 ]
+SCREENSHOT_VALLEY_CHOICES = [*VALLEY_CHOICES[:-1], ('Continue', 'Wow. Take a big breath, because that… was close.')]
 BLUE_CHOICES = [
     ('Absolutely, Blue Dragon', ['Change to Brown', 'Absolutely, Blue Dragon', 'Change to Orange']),
     ('Hold glare and advance', ['Lower gaze, advance', 'Hold glare and advance', 'Lower gaze, halt advance']),
@@ -80,8 +106,13 @@ BROWN_CHOICES = [
     ('You’ll charm it', ['Hope for a clean death', 'You’ll charm it', 'It’s already talking to you']),
 ]
 ORANGE_CHOICES = [
-    ('Absolutely sure Orange', ['On second thought…', 'Absolutely sure Orange']),
-    ('Run, this was a mistake', ['Run, this was a mistake', 'Roar right back at it']),
+    ('Continue', 'The orange dragon swivels its head in a serpentine motion and flicks its tail. '
+                 'Hold on. You want to approach an unpredictable orange?'),
+    ('Absolutely. I have a feeling this is my dragon', ['On second thought, a nice Brown sounds great',
+                                                       'Absolutely. I have a feeling this is my dragon']),
+    ('Run. This was a mistake', ['Run. This was a mistake', 'Roar right back at it']),
+    ('Continue', 'Though you acted on instinct, this dragon has found your decisions foolish '
+                 'and you have been incinerated.'),
 ]
 SETTINGS = {
     'LOGIN_FLOW': 'recorded', 'PAGE_LOAD_TIMEOUT_SECONDS': '2',
@@ -121,15 +152,21 @@ def story_fixture(menus, meadow, late_option, result, hidden_first):
                 document.body.insertAdjacentHTML('beforeend', '<a class="onward" href="/rotunda">Continue</a>');
                 return;
             }
-            if (menus[scene][0] === 'Continue') {
-                document.body.innerHTML = '<p>Walk for an hour and get pricked by a thorn.</p>' +
-                    '<button type="button" data-page-next onclick="next()">Continue</button>';
+            const menu = menus[scene];
+            if (typeof menu === 'string' || menu[0] === 'Continue') {
+                if (typeof menu === 'string') {
+                    document.body.innerHTML = '<p></p><a href="/play" onclick="event.preventDefault(); next()">Continue</a>';
+                    document.querySelector('p').textContent = menu;
+                } else {
+                    document.body.innerHTML = '<p>Walk for an hour and get pricked by a thorn.</p>' +
+                        '<button type="button" data-page-next onclick="next()">Continue</button>';
+                }
                 return;
             }
             document.body.innerHTML = '<form id="choices"></form>' +
                 '<button type="submit" form="choices" data-choices-submit>Next Scene</button>';
             const form = document.getElementById('choices');
-            for (const text of menus[scene]) addChoice(form, text);
+            for (const text of menu) addChoice(form, text);
             if (hiddenFirst && scene === 0) {
                 form.style.opacity = '0';
                 setTimeout(() => { form.style.opacity = '1'; }, 250);
@@ -167,7 +204,8 @@ class BlueBrowserFlow(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False, state=None):
+    def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False, state=None,
+                 rechecking_open_menu=False):
         if state is None:
             state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
             begin_blue_round(state, [ACCOUNT])
@@ -201,14 +239,24 @@ class BlueBrowserFlow(unittest.TestCase):
              patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
              patch('dragonbot.__main__.BLUE_MEADOW_OBSERVATION_SECONDS', 0.65):
             configure_page(page)
-            page.goto('https://dragonkind.com/archway')
+            start = 'play' if rechecking_open_menu else 'archway'
+            page.goto(f'https://dragonkind.com/{start}')
             try:
-                follow_blue_route(page, ROUTE, state, ACCOUNT)
-            except StoryPositionError as exc:
+                follow_blue_route(page, ROUTE, state, ACCOUNT, rechecking_open_menu=rechecking_open_menu)
+            except (StoryPositionError, BrowserTimeout) as exc:
                 error = exc
             path = Path(directory) / 'state.json'
             saved = json.loads(path.read_text()) if path.exists() else state
         return saved, selected, requests, error
+
+    def saved_blue_story(self, stage, accepted=()):
+        state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
+        begin_blue_round(state, [ACCOUNT])
+        state['accounts'][ACCOUNT]['blue_attempt'] = {
+            'id': 'saved-attempt', 'round_id': state['blue_round']['id'],
+            'stage': stage, 'target': 'blue', 'accepted': list(accepted),
+        }
+        return state
 
     def test_red_sighting_uses_complete_blue_bonding_route(self):
         prefix = ENTRY_CHOICES + RED_RECIPE + VALLEY_CHOICES
@@ -239,7 +287,7 @@ class BlueBrowserFlow(unittest.TestCase):
         return state
 
     def test_third_account_bonds_brown_even_when_blue_appears(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        prefix = ENTRY_CHOICES + BROWN_TARGET_RECIPE + VALLEY_CHOICES
         steps = prefix + [('Approach the Brown', ['Approach the Orange', 'Approach the Blue', 'Approach the Brown'])]
         steps += BROWN_CHOICES
         with patch('dragonbot.__main__.observe_blue_meadow') as observe:
@@ -325,11 +373,14 @@ class BlueBrowserFlow(unittest.TestCase):
             with self.assertRaises(BlueShadowReview):
                 blue_menu_snapshot(page, group, 'red_valley_bonding')
 
-    def test_brown_sighting_falls_back_to_confirmed_orange_death(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
-        steps = prefix + [('Approach the Orange', ['Approach the Brown', 'Approach the Orange'])] + ORANGE_CHOICES
-        state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=len(prefix))
+    def test_screenshot_route_after_brown_sighting_confirms_orange_death(self):
+        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
+        orange = 'Approach the Orange Dragon'
+        steps = prefix + [(orange, ['Approach the Brown Dragon', orange])] + ORANGE_CHOICES
+        with patch('dragonbot.__main__.observe_blue_meadow', wraps=observe_blue_meadow) as observe:
+            state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=len(prefix))
         self.assertIsNone(error)
+        observe.assert_called_once()
         self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
         result = state['blue_round']['results'][ACCOUNT]
         self.assertEqual(result['outcome'], 'orange_death')
@@ -337,8 +388,47 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertEqual(result['evidence']['source'], 'site_countdown')
         self.assertEqual(requests[-2:], ['/rotunda', '/'])
 
+    def test_orange_death_narrative_requires_a_confirmed_terminal(self):
+        state = self.saved_blue_story('orange_dragon_approach')
+        state, selected, requests, error = self.exercise(ORANGE_CHOICES[-2:], 'End of attempt', state=state)
+        self.assertIsInstance(error, (StoryPositionError, BrowserTimeout))
+        self.assertEqual(selected, ['Run. This was a mistake'])
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
+        self.assertNotIn('/rotunda', requests)
+
+    def test_older_blue_story_at_injured_cadet_can_still_reach_the_meadow(self):
+        state = self.saved_blue_story('injured_cadet', [
+            {'stage': 'brown_scream', 'label': BROWN_TARGET_RECIPE[-2][0]},
+        ])
+        prefix = [BROWN_TARGET_RECIPE[-1], *SCREENSHOT_VALLEY_CHOICES]
+        steps = prefix + [('Approach the Blue', ['Approach the Brown Dragon', 'Approach the Blue'])] + BLUE_CHOICES
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix), state=state)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
+    def test_saved_red_departure_review_resumes_at_the_verified_meadow(self):
+        state = self.saved_blue_story('red_valley_departure', [
+            {'stage': 'red_valley_bonding', 'label': 'There’s no way this is your dragon and you need to get out of here'},
+        ])
+        orange = 'Approach the Orange Dragon'
+        menu = ['Approach the Brown Dragon', orange]
+        state['blue_review'] = {
+            'account': ACCOUNT, 'blue_round_id': state['blue_round']['id'], 'attempt_id': 'saved-attempt',
+            'stage': 'red_valley_departure', 'target': 'blue', 'expected': ['That was close'],
+            'options': menu, 'allowed': [], 'answer': 'timeout_retry',
+        }
+        steps = [(orange, menu), *ORANGE_CHOICES]
+        state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=0, state=state,
+                                                         rechecking_open_menu=True)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        self.assertNotIn('blue_review', state)
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'orange_death')
+        self.assertEqual(requests[-2:], ['/rotunda', '/'])
+
     def test_death_before_meadow_is_not_the_orange_fallback(self):
-        steps = ENTRY_CHOICES + BROWN_RECIPE[:1]
+        steps = [*ENTRY_CHOICES, BROWN_SIGHTING]
         state, selected, requests, error = self.exercise(steps, 'Incinerated')
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps])
@@ -348,7 +438,7 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertEqual(requests[-2:], ['/rotunda', '/'])
 
     def test_late_blue_option_wins_over_orange(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
         orange = 'Close the distance to the Orange dragon'
         steps = prefix + [('Approach the Blue', [orange, 'Approach the Brown'])] + BLUE_CHOICES
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture-key'}), \
@@ -362,14 +452,14 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
 
     def test_blue_route_waits_for_initial_labels_to_be_painted(self):
-        steps = ENTRY_CHOICES + BROWN_RECIPE[:1]
+        steps = [*ENTRY_CHOICES, BROWN_SIGHTING]
         state, selected, _, error = self.exercise(steps, 'Incinerated', hidden_first=True)
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps])
         self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'died')
 
     def test_meadow_shadow_stops_before_the_orange_fallback(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
         steps = prefix + [('', ['Approach the Orange', 'Approach the Brown'])]
         state, selected, _, error = self.exercise(steps, 'Incinerated', meadow=len(prefix), late_option='Follow the shadow')
         self.assertIsInstance(error, BlueShadowReview)
@@ -378,7 +468,7 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertNotIn(ACCOUNT, state['blue_round']['results'])
 
     def test_unknown_meadow_menu_has_no_choice_and_no_result(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
         steps = prefix + [('', ['Search the brush', 'Approach the Brown'])]
         state, selected, requests, error = self.exercise(steps, 'End of attempt', meadow=len(prefix))
         self.assertIsInstance(error, StoryPositionError)
@@ -387,7 +477,7 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertNotIn('/rotunda', requests)
 
     def test_generic_result_cannot_prove_blue_bond(self):
-        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
         steps = prefix + [('Approach the Blue', ['Approach the Blue', 'Approach the Orange', 'Approach the Brown'])]
         steps += BLUE_CHOICES
         state, selected, _, error = self.exercise(steps, 'End of attempt', meadow=len(prefix))

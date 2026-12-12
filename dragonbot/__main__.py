@@ -23,7 +23,7 @@ from .replay_report import finish_verified_row, verified_row_credit
 from .blue_report import (begin_blue_round, blue_pending_accounts, blue_target, finish_blue_round,
     record_blue_guide_event, record_blue_result)
 from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_guide_fallback, blue_review_candidates,
-    choose_blue, recognized_blue_menu)
+    choose_blue, recognized_blue_menu, recognized_post_red_meadow)
 from .review import ChoiceReviewRequired, REMINDER_SECONDS, new_review, review_body, review_key, review_scope
 from .review_mail import read_review_reply, review_message_id
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
@@ -39,6 +39,12 @@ REVIEW_POLL_SECONDS = 60
 ROUTE_REVIEW_TIMEOUT_SECONDS = 3600
 TREE_OBSERVATION_SECONDS = 60
 BLUE_MEADOW_OBSERVATION_SECONDS = 60
+BLUE_NARRATIVE_CONTINUES = {stage: re.compile(text, re.IGNORECASE) for stage, text in {
+    'enter_threshing': r'\bentering this valley assures one of two fates\b',
+    'fork_in_the_forest': r'\byou walk the better part of an hour\b',
+    'red_valley_departure': r'\bwow\.\s*take a big breath,\s*because that\s*(?:\.\.\.|…)\s*was close\.',
+    'orange_dragon_bonding': r'\byou want to approach an unpredictable orange\?',
+}.items()}
 BOND_RESULTS = {color: re.compile(
     rf'^(?:bonded|you (?:have )?(?:successfully )?bonded (?:with )?(?:a |the )?{name} dragon)[.!]?$',
     re.IGNORECASE,
@@ -689,13 +695,24 @@ def wait_story_ready(page, allow_result=False, result_marker=None):
     ready.filter(visible=True).first.wait_for(state='visible')
 
 
-def finish_known_death_pages(page):
+def finish_known_death_pages(page, *, orange_run=False):
     # Narrative pages are a route to confirmation, not themselves proof of death.
+    narrative_selector = os.environ.get('DEATH_NARRATIVE_SELECTOR')
+    narrative = page.locator(narrative_selector).filter(visible=True) if narrative_selector else None
+    terminal = visible(page, 'DEATH_SELECTOR')
     for step in range(3):
-        if visible(page, 'DEATH_SELECTOR').count():
+        if terminal.count():
             return True
-        narrative_selector = os.environ.get('DEATH_NARRATIVE_SELECTOR')
-        if not narrative_selector or not page.locator(narrative_selector).filter(visible=True).count():
+        if orange_run:
+            orange_run = False
+            if continue_story_narrative(
+                page, 'orange_result',
+                'Though you acted on instinct, this dragon has found your decisions foolish and you have been incinerated.',
+            ):
+                ready = terminal if narrative is None else terminal.or_(narrative)
+                ready.first.wait_for(state='visible')
+                continue
+        if narrative is None or not narrative.count():
             if step:
                 raise RuntimeError('Unrecognized page during death confirmation')
             return False
@@ -1138,6 +1155,33 @@ def bond_target_for_attempt(state, account, attempt):
     return blue_target(state, account)
 
 
+def continue_story_narrative(page, stage, narrative, *, target='blue'):
+    marker = page.get_by_text(narrative, exact=True).filter(visible=True)
+    if not marker.count():
+        return False
+    onward = page.get_by_role('button', name='Continue', exact=True).or_(
+        page.get_by_role('link', name='Continue', exact=True)).filter(visible=True)
+
+    def before_click():
+        options = page.evaluate('() => (' + CHOICE_OPTIONS_JS + ')(document.body).options')
+        if shadow(option['text'] for option in options):
+            raise BlueShadowReview(stage, options, target=target)
+        if options or marker.count() != 1 or onward.count() != 1:
+            raise StoryPositionError('The documented narrative page changed before Continue')
+
+    if onward.count() != 1:
+        raise StoryPositionError('Expected one Continue on the documented narrative page')
+    click_transition(page, onward, before_click=before_click)
+    return True
+
+
+def is_red_valley_departure(attempt):
+    if not attempt or attempt['stage'] != 'red_valley_departure' or attempt.get('pending'):
+        return False
+    accepted = attempt.get('accepted', ())
+    return bool(accepted and accepted[-1]['stage'] == 'red_valley_bonding')
+
+
 def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
     """Play the documented center route and save only observed outcomes."""
     record = state['accounts'][account]
@@ -1178,9 +1222,11 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
         if not actions:
             if rechecking_open_menu:
                 raise StoryPositionError(f'The open {dragon} story no longer shows the reviewed menu')
-            if attempt and finish_known_death_pages(page):
+            orange_run = bool(attempt and stage == 'orange_result' and not attempt.get('pending')
+                              and attempt['accepted'] and attempt['accepted'][-1]['stage'] == 'orange_dragon_approach')
+            if attempt and finish_known_death_pages(page, orange_run=orange_run):
                 record['death_screen_seen'] = True
-                attempt['death_outcome'] = 'orange_death' if stage == 'orange_result' and not attempt.get('pending') else 'died'
+                attempt['death_outcome'] = 'orange_death' if orange_run else 'died'
                 save_state(STATE, state)
                 logout_after_death(page, on_cooldown=lambda: confirm_account_cooldown(
                     page, route, state, account, 'after_confirmed_death'))
@@ -1199,6 +1245,15 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
                 save_state(STATE, state)
                 print(f'{dragon} Dragon bond confirmed for {account}.', flush=True)
                 return
+            narrative = BLUE_NARRATIVE_CONTINUES.get(stage)
+            if (attempt and narrative and (stage != 'red_valley_departure' or is_red_valley_departure(attempt))
+                    and continue_story_narrative(page, stage, narrative, target=bond_target)):
+                if stage == 'red_valley_departure':
+                    attempt['accepted'].append({'stage': stage, 'label': 'Continue'})
+                    attempt['stage'] = 'meadow'
+                    record['step'] = len(attempt['accepted'])
+                    save_state(STATE, state)
+                continue
             onward = [row for row in rows if normalized(row['text']) in onward_labels]
             if len(onward) != 1:
                 raise StoryPositionError(f'Expected one {dragon} story continuation or an explicit result')
@@ -1225,11 +1280,22 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
                 wait_choice_options(page, story_controls(page).nth(actions[0]['index']))
                 actions = [row for row in story_control_snapshot(page) if row['tag'] == 'LABEL' and row['painted']]
             snapshot = blue_menu_snapshot(page, group, stage, target=bond_target)
-            history.record(stage, bond_target, snapshot['options'])
             labels = [row['text'] for row in actions]
             menu = sorted(fingerprint(labels))
-            if (not snapshot['settled'] or not all(option['enabled'] for option in snapshot['options'])
-                    or sorted(fingerprint(option['text'] for option in snapshot['options'])) != menu):
+            menu_verified = (snapshot['settled'] and all(option['enabled'] for option in snapshot['options'])
+                             and sorted(fingerprint(option['text'] for option in snapshot['options'])) == menu)
+            if menu_verified and is_red_valley_departure(attempt) and recognized_post_red_meadow(labels):
+                # A previous build could click Continue without advancing this saved stage.
+                stage = attempt['stage'] = 'meadow'
+                prior_review = state.get('blue_review', {})
+                if (prior_review.get('account') == account and prior_review.get('blue_round_id') == round_id
+                        and prior_review.get('attempt_id') == attempt['id']
+                        and prior_review.get('stage') == 'red_valley_departure'):
+                    state.pop('blue_review')
+                save_state(STATE, state)
+                rechecking_open_menu = False
+            history.record(stage, bond_target, snapshot['options'])
+            if not menu_verified:
                 raise StoryPositionError(f'Could not verify every enabled option on the {dragon} route menu')
             if not attempt:
                 raise StoryPositionError(f'The open story could not be tied to a saved {dragon} attempt')
@@ -1495,8 +1561,10 @@ def saved_blue_menu_now_recognized(state, review, record):
     target = bond_target_for_attempt(state, review['account'], attempt)
     expected = f'Expected one {review_target.title()} route option at {stage.replace("_", " ")}, found 0)'
     retargeted = target != review_target and stage in ('meadow', 'blue_dragon_bonding')
-    return (retargeted or review['reason'].endswith(expected)) and recognized_blue_menu(
-        stage, review['options'], target=target)
+    if not retargeted and not review['reason'].endswith(expected):
+        return False
+    return (recognized_blue_menu(stage, review['options'], target=target)
+            or (is_red_valley_departure(attempt) and recognized_post_red_meadow(review['options'])))
 
 
 def poll_route_review(state, review, now):

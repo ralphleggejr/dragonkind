@@ -1551,12 +1551,18 @@
         {
           "label": "Absolutely sure Orange",
           "next": "orange_dragon_approach",
+          "aliases": [
+            "Absolutely. I have a feeling this is my dragon"
+          ],
           "notes": "PDF annotation: 90%."
         },
         {
           "label": "On second thought…",
           "next": "orange_brown_crossover",
           "outcome": "Incinerated",
+          "aliases": [
+            "On second thought, a nice Brown sounds great"
+          ],
           "notes": "The PDF shows both an incineration arrow and an alternate path toward Brown. PDF annotation: 10%."
         }
       ]
@@ -1882,7 +1888,7 @@
         "Deeper into the Forest",
         "Continue to Valley Center"
       ],
-      "notes": "This recipe connects Help them directly to Kill the bullies yourself. The main flow chart places a tactics step between these choices."
+      "notes": "The recipe diagram connects Help them directly to Kill the bullies yourself. The recorded run followed the main flow chart between them, choosing Assess the situation and Engage Smaller Cadet."
     },
     {
       "id": "blue_optimised_red_revenge",

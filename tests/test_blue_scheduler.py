@@ -132,6 +132,36 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(review['answer'], 'retry')
         self.assertEqual(record['retry_at'], 3000)
 
+    def test_recovers_old_red_departure_review_only_with_the_recorded_refusal_and_meadow(self):
+        account = BLUE_ACCOUNTS[0]
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        stage = 'red_valley_departure'
+        attempt = {'id': 'legacy-attempt', 'round_id': round_id, 'stage': stage, 'accepted': []}
+        record = {'status': 'retry_wait', 'next_run': 3000, 'retry_at': 4000, 'blue_attempt': attempt}
+        state['accounts'][account] = record
+        menu = ['Approach the Brown Dragon', 'Approach the Orange Dragon']
+        review = {'account': account, 'blue_round_id': round_id, 'attempt_id': attempt['id'], 'stage': stage,
+                  'expected': ['That was close'], 'options': menu, 'allowed': [], 'notice_count': 1,
+                  'token': 'old-review', 'retry_without_reply_at': 4000,
+                  'reason': 'Failure while following the story route (ChoiceReviewRequired; '
+                            'Expected one Blue route option at red valley departure, found 0)'}
+        state['blue_review'] = review
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.read_review_reply', return_value=None):
+            poll_route_review(state, review, 1000)
+            self.assertNotIn('answer', review)
+            attempt['accepted'] = [{'stage': 'red_valley_bonding', 'label': 'Is not your dragon, leave'}]
+            review['options'] = [*menu, 'Follow the shadow']
+            poll_route_review(state, review, 1000)
+            self.assertNotIn('answer', review)
+            review['options'] = menu
+            poll_route_review(state, review, 1000)
+        self.assertEqual(review['answer'], 'retry')
+        self.assertEqual(record['retry_at'], 3000)
+
     def test_upgrade_clears_nine_saved_shadow_pauses_but_schedules_only_blue_accounts(self):
         all_accounts = json.loads(Path('route.json').read_text())['accounts']
         untouched = next(account for account in all_accounts if account not in BLUE_ACCOUNTS)

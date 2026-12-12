@@ -1,7 +1,7 @@
 import unittest
 
 from dragonbot.blue_route import (BLUE_START, BLUE_TERMINALS, BlueChoice, blue_candidates, blue_expected, blue_guide_fallback,
-                                 blue_review_candidates, choose_blue, recognized_blue_menu)
+                                 blue_review_candidates, choose_blue, recognized_blue_menu, recognized_post_red_meadow)
 from dragonbot.core import StoryPositionError
 from dragonbot.threshing_guide import GUIDE, SCENES
 
@@ -17,18 +17,23 @@ class BlueRouteTests(unittest.TestCase):
             stage = chosen.next_stage
         return stage, actions
 
-    def test_both_complete_solo_center_recipes_follow_the_guide(self):
+    def test_solo_center_recipes_follow_the_guide_and_recorded_fight(self):
         routes = {route['id']: route for route in GUIDE['routes']}
-        for recipe, sighting, branch in (
-            ('blue_optimised_brown_ignore', 'brown_sighting_a', ('injured_cadet',)),
-            ('blue_optimised_red_assess', 'red_sighting_a',
-             ('bully', 'bully_tactics', 'bully_target', 'bully_aftermath', 'fork_in_the_road')),
+        fight = ('bully', 'bully_tactics', 'bully_target', 'bully_aftermath', 'fork_in_the_road')
+        for recipe, target, sighting, branch in (
+            ('blue_optimised_brown_ignore', 'brown', 'brown_sighting_a', ('injured_cadet',)),
+            ('blue_optimised_brown_investigate', 'blue', 'brown_sighting_a', fight),
+            ('blue_optimised_red_assess', 'blue', 'red_sighting_a', fight),
         ):
             with self.subTest(recipe=recipe):
                 stage, actions = self.follow_guide_menus(BLUE_START, (
                     'enter_threshing', 'alone_direction', sighting, 'scream', *branch, 'fork_in_the_forest',
-                ))
-                self.assertEqual(actions, routes[recipe]['steps'])
+                ), target=target)
+                expected = routes[recipe]['steps'].copy()
+                if recipe == 'blue_optimised_brown_investigate':
+                    after_help = expected.index('Help them') + 1
+                    expected[after_help:after_help] = ['Assess the situation', 'Engage Smaller Cadet']
+                self.assertEqual(actions, expected)
                 self.assertEqual(stage, 'red_valley_bonding')
 
     def test_blue_preference_then_all_documented_bonding_choices(self):
@@ -130,6 +135,31 @@ class BlueRouteTests(unittest.TestCase):
         self.assertEqual(stage, 'orange_result')
         self.assertIn(stage, BLUE_TERMINALS)
 
+    def test_live_orange_confirmation_selects_only_the_positive_choice(self):
+        stage = 'orange_dragon_bonding'
+        decline = 'ON SECOND THOUGHT, A NICE BROWN SOUNDS GREAT'
+        confirm = 'ABSOLUTELY. I HAVE A FEELING THIS IS MY DRAGON'
+        labels = [decline, confirm]
+        choice = BlueChoice(confirm, 'orange_dragon_approach', 1)
+        self.assertEqual(choose_blue(stage, labels), choice)
+        self.assertEqual(blue_review_candidates(stage, labels), [choice])
+        self.assertTrue(recognized_blue_menu(stage, labels))
+        self.assertTrue(recognized_blue_menu(stage, labels[::-1]))
+        with self.assertRaises(StoryPositionError):
+            choose_blue(stage, [decline])
+
+    def test_post_red_meadow_recognition_requires_the_complete_documented_menu(self):
+        brown, orange, blue = 'Approach the Brown', 'Approach the Orange', 'Approach the Blue'
+        for labels in ([orange, brown], [blue, orange, brown],
+                       ['Approach the Orange Dragon', 'Walk toward the Blue dragon', 'Head toward the Brown dragon']):
+            with self.subTest(labels=labels):
+                self.assertTrue(recognized_post_red_meadow(labels))
+        for labels in ([], [brown], [blue, brown], [blue, orange], [brown, orange, 'Take a break'],
+                       [brown, orange, 'Approach the Brown Dragon'], [brown, orange, 'Follow the shadow'],
+                       [brown, orange, 'Attack the Blue dragon'], [brown, 'Hide from the Orange dragon']):
+            with self.subTest(labels=labels):
+                self.assertFalse(recognized_post_red_meadow(labels))
+
     def test_blue_preference_ignores_orange_but_holds_on_duplicate_blue_actions(self):
         labels = ['Approach the Brown Dragon', 'Approach the Orange Dragon', 'Approach Blue']
         self.assertEqual(blue_candidates('meadow', labels), [BlueChoice('Approach Blue', 'blue_dragon_bonding', 2)])
@@ -144,10 +174,15 @@ class BlueRouteTests(unittest.TestCase):
             'Run and hope it didn’t see you', 'Lower your eyes and hold still', 'Lower your eyes and turn to face it',
         ])
         self.assertEqual(brown.choice_index, 1)
-        stage = choose_blue(brown.next_stage, ['Head deeper into the forest']).next_stage
-        self.assertEqual(choose_blue(stage, ['Investigate the scream',
-                                           'Keep walking. The cadets are just as dangerous as the dragons today']).next_stage,
-                         'injured_cadet')
+        for target, selected, next_stage in (('blue', 0, 'bully'), ('brown', 1, 'injured_cadet')):
+            with self.subTest(target=target):
+                labels = ['Investigate the scream', 'Keep walking. The cadets are just as dangerous as the dragons today']
+                walk = choose_blue(brown.next_stage, ['Head deeper into the forest'], target=target)
+                self.assertEqual(walk.next_stage, 'brown_scream')
+                expected = BlueChoice(labels[selected], next_stage, selected)
+                self.assertEqual(choose_blue(brown.next_stage, labels, target=target), expected)
+                self.assertEqual(choose_blue(walk.next_stage, labels, target=target), expected)
+                self.assertEqual(blue_review_candidates(walk.next_stage, labels, target=target), [expected])
         self.assertEqual(choose_blue('bully_aftermath', ['End the lives of the bullies yourself']).next_stage,
                          'fork_in_the_road')
         self.assertEqual(choose_blue('fork_in_the_forest', ['Continue toward the center of the valley']).next_stage,
@@ -159,7 +194,7 @@ class BlueRouteTests(unittest.TestCase):
             ('first_sighting', ['Lower eyes in respect', 'Run', 'Approach confidently']),
             ('first_sighting', ['Run', 'Lower eyes and face it', 'Lower eyes and face it']),
             ('first_sighting', ['Lower eyes and retreat', 'Hide behind a boulder', 'Approach confidently']),
-            ('brown_after_sighting', ['Investigate the scream']),
+            ('brown_after_sighting', ['Ignore the scream']),
             ('injured_cadet', ['Take their weapons', 'Keep going', 'Use their belt as tourniquet']),
             ('red_after_sighting', ['Ignore the scream']),
             ('bully_target', ['Ignore Dagger']),

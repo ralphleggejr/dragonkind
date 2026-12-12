@@ -44,11 +44,12 @@ _SIGHTING_CONTEXT_ALIASES = {
     'Hide behind a tree': ('Duck behind a tree', 'Hide behind the nearest tree'),
     'Meet its gaze': ('Meet the red dragon’s gaze', 'Look it in the eye'),
 }
-_BROWN_SCREAM = _guide_choice('scream', 'Ignore the scream', aliases=(
+_IGNORE_SCREAM = _guide_choice('scream', 'Ignore the scream', aliases=(
     'Keep walking. The cadets are just as dangerous as the dragons today',
 ))
-_RED_SCREAM = _guide_choice('scream', 'Investigate the scream', aliases=CHECKLIST_CHOICES['scream'])
+_INVESTIGATE_SCREAM = _guide_choice('scream', 'Investigate the scream', aliases=CHECKLIST_CHOICES['scream'])
 _WALK_BEFORE_SCREAM = CHECKLIST_CHOICES['after_sighting']
+_WALK_TO_BROWN_SCREAM = _ChoiceRule(_WALK_BEFORE_SCREAM[0], 'brown_scream', _WALK_BEFORE_SCREAM)
 _MEADOW_BLUE = _guide_choice('meadow', 'Approach the Blue', aliases=('Approach the Blue Dragon',))
 _MEADOW_ORANGE = _guide_choice('meadow', 'Approach the Orange', aliases=('Approach the Orange Dragon',))
 _MEADOW_BROWN = _guide_choice('meadow', 'Approach the Brown', aliases=('Approach the Brown Dragon',))
@@ -58,8 +59,8 @@ _REVIEW_CONTEXT_ALIASES = {
     'Two Squadmates': CHECKLIST_CHOICES['company']['two'],
     'East towards the roar': CHECKLIST_CHOICES['direction']['east'],
     'West towards the scent': CHECKLIST_CHOICES['direction']['west'],
-    'Ignore the scream': _BROWN_SCREAM.alternatives,
-    'Investigate the scream': _RED_SCREAM.alternatives,
+    'Ignore the scream': _IGNORE_SCREAM.alternatives,
+    'Investigate the scream': _INVESTIGATE_SCREAM.alternatives,
     'Leave them': ('Play it safe and leave them to their own defense so you can find your dragon',),
     'Put yourself in the middle': ('Unsheathe your weapon and charge between the bigger cadet and your squadmate',),
     'Even the numbers': ('Charge the other cadet to even out the numbers',),
@@ -71,6 +72,7 @@ _REVIEW_CONTEXT_ALIASES = {
     'Climb the tallest tree': CHECKLIST_CHOICES['tree'],
     'Is your dragon': ('This is your dragon', 'It is your dragon'),
     'Intervene and help': ('Intervene and help the cadet',),
+    **{rule.label: rule.alternatives for rule in (_MEADOW_BLUE, _MEADOW_ORANGE, _MEADOW_BROWN)},
 }
 
 _SHARED_RULES = {
@@ -80,10 +82,8 @@ _SHARED_RULES = {
         'Head toward the forest center', 'Toward the center of the forest',
     )),),
     'first_sighting': tuple(rule for _, rule in _FIRST_SIGHTINGS),
-    'brown_after_sighting': (_BROWN_SCREAM, _ChoiceRule(_WALK_BEFORE_SCREAM[0], 'brown_scream', _WALK_BEFORE_SCREAM)),
-    'red_after_sighting': (_RED_SCREAM, _ChoiceRule(_WALK_BEFORE_SCREAM[0], 'red_scream', _WALK_BEFORE_SCREAM)),
-    'brown_scream': (_BROWN_SCREAM,),
-    'red_scream': (_RED_SCREAM,),
+    'red_after_sighting': (_INVESTIGATE_SCREAM, _ChoiceRule(_WALK_BEFORE_SCREAM[0], 'red_scream', _WALK_BEFORE_SCREAM)),
+    'red_scream': (_INVESTIGATE_SCREAM,),
     'injured_cadet': (_guide_choice('injured_cadet', 'Leave them to die', next_stage='fork_in_the_forest', aliases=(
         'Leave the injured cadet to die', 'Leave the cadet to die',
     )),),
@@ -105,6 +105,8 @@ _SHARED_RULES = {
 }
 
 _BLUE_RULES = {
+    'brown_after_sighting': (_INVESTIGATE_SCREAM, _WALK_TO_BROWN_SCREAM),
+    'brown_scream': (_INVESTIGATE_SCREAM,),
     'meadow': (_MEADOW_BLUE, _MEADOW_ORANGE),
     'orange_dragon_bonding': (_guide_choice('orange_dragon_bonding', 'Absolutely sure Orange', aliases=(
         'Absolutely, Orange Dragon', 'Absolutely sure about the Orange Dragon',
@@ -130,6 +132,8 @@ _BLUE_RULES = {
 }
 
 _BROWN_RULES = {
+    'brown_after_sighting': (_IGNORE_SCREAM, _WALK_TO_BROWN_SCREAM),
+    'brown_scream': (_IGNORE_SCREAM,),
     'meadow': (_MEADOW_BROWN,),
     'blue_dragon_bonding': (_guide_choice('blue_dragon_bonding', 'Change to Brown',
                                          aliases=('Switch to the Brown dragon',)),),
@@ -430,3 +434,9 @@ def recognized_blue_menu(stage, labels, *, target='blue'):
     return ((stage in SCENES and not shadow(labels) and _guide_menu_matches(stage, labels)
              and len(blue_candidates(stage, labels, target=target)) == 1)
             or blue_guide_fallback(stage, labels, target=target)[0] is not None)
+
+
+def recognized_post_red_meadow(labels):
+    """Require the Brown and Orange choices, with an optional Blue choice."""
+    choice, _ = blue_guide_fallback('meadow', labels, target='brown')
+    return choice is not None
