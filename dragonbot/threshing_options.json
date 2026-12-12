@@ -1316,11 +1316,17 @@
       "choices": [
         {
           "label": "Is your dragon",
-          "next": "red_valley_confirmation"
+          "next": "red_valley_confirmation",
+          "aliases": [
+            "This is your dragon and it’s time to start bonding"
+          ]
         },
         {
           "label": "Is not your dragon, leave",
-          "next": "red_valley_departure"
+          "next": "red_valley_departure",
+          "aliases": [
+            "There’s no way this is your dragon and you need to get out of here"
+          ]
         }
       ]
     },

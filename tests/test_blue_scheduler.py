@@ -11,7 +11,6 @@ from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import load_state
 from dragonbot.replay import CHECKLIST_SHADOW_REASON, release_saved_checklist_shadows
 from dragonbot.retries import protected_pause
-from dragonbot.threshing_guide import SCENES
 
 
 BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'leggefamilyco@gmail.com']
@@ -156,21 +155,28 @@ class BlueSchedulerTests(unittest.TestCase):
         state = {'accounts': {}, 'global_pause': False}
         begin_blue_round(state, BLUE_ACCOUNTS)
         round_id = state['blue_round']['id']
-        stage = 'injured_cadet'
+        stage = 'red_valley_bonding'
         attempt = {'id': 'blue-attempt', 'round_id': round_id, 'stage': stage}
         record = {'status': 'retry_wait', 'next_run': 3000, 'retry_at': 4000, 'blue_attempt': attempt}
         state['accounts'][account] = record
-        menu = [choice['aliases'][0] for choice in SCENES[stage]['choices']]
+        menu = [
+            'THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE',
+            'THIS IS YOUR DRAGON AND IT’S TIME TO START BONDING',
+        ]
         review = {'account': account, 'blue_round_id': round_id, 'attempt_id': attempt['id'],
-                  'stage': stage, 'expected': ['Leave them to die'], 'options': menu,
+                  'stage': stage, 'expected': ['Is not your dragon, leave'], 'options': menu,
                   'reason': 'Failure while following the story route (ChoiceReviewRequired; '
-                            'Expected one Blue route option at injured cadet, found 0)',
+                            'Expected one Blue route option at red valley bonding, found 0)',
                   'notice_count': 1, 'retry_without_reply_at': 4000, 'allowed': [], 'token': 'old-review'}
         state['blue_review'] = review
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'
             with patch('dragonbot.__main__.STATE', path), \
                  patch('dragonbot.__main__.read_review_reply', return_value=None):
+                review['options'] = menu[:1]
+                poll_route_review(state, review, 1000)
+                self.assertNotIn('answer', review)
+                review['options'] = menu
                 attempt['pending'] = {'stage': stage, 'options': menu}
                 poll_route_review(state, review, 1000)
                 self.assertNotIn('answer', review)

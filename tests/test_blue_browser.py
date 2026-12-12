@@ -54,7 +54,10 @@ VALLEY_CHOICES = [
     ('Continue', ['Continue']),
     ('Continue toward the center of the valley', ['Find the tallest tree and climb for a better view',
                                                   'Continue toward the center of the valley']),
-    ('Is not your dragon, leave', ['Is your dragon', 'Is not your dragon, leave']),
+    ('THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE', [
+        'THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE',
+        'THIS IS YOUR DRAGON AND IT’S TIME TO START BONDING',
+    ]),
     ('That was close', ['That was close']),
 ]
 BLUE_CHOICES = [
