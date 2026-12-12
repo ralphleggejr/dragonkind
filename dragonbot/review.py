@@ -30,10 +30,12 @@ def review_scope(state, blue_mode):
     return {'replay_id': current['id'], 'row': current['row']} if current else {}
 
 
-def new_review(state, account, reason, details, choice, retry_at, blue_mode=False):
+def new_review(state, account, reason, details, choice, retry_at, blue_mode=False, *, target=None):
     review = {'token': token_hex(16), 'account': account, 'reason': reason,
               'details': details, **review_scope(state, blue_mode),
               'options': [], 'allowed': [], 'next_email_at': 0, 'retry_without_reply_at': retry_at}
+    if blue_mode:
+        review['target'] = target or (choice.attempt.get('target', 'blue') if choice else 'blue')
     if choice:
         attempt = choice.attempt
         review.update(attempt_id=attempt['id'], stage=choice.stage, options=choice.options)
@@ -49,12 +51,13 @@ def new_review(state, account, reason, details, choice, retry_at, blue_mode=Fals
 def review_body(review):
     lines = [f"Account: {review['account']}", f"Error: {review['reason']}",
              'The runner will retry this account in one hour if you do not reply. Site cooldowns still apply.']
+    target_name = 'Brown Dragon' if review.get('target') == 'brown' else 'Blue Dragon'
     if review.get('stage'):
         stage, route = review['stage'], review.get('route')
         options = review['expected'] if 'expected' in review else alternatives(stage, route)
         if options and isinstance(options[0], tuple):
             options = tuple(group[0] for group in options)
-        name = route_key(route) if route else 'Blue Dragon'
+        name = route_key(route) if route else target_name
         lines.extend(('', f'Expected route: {name}', f'Expected stage: {stage}',
                       f'Expected action: {" / ".join(options)}', 'Options on the page:'))
         guidance = sighting_guidance(route, review['options']) if route and stage == 'sighting' else ()
@@ -64,6 +67,8 @@ def review_body(review):
             if index not in review['allowed']:
                 suffix += ' (unavailable for approval)'
             lines.append(f'{index}. {label}{suffix}')
+    elif 'blue_round_id' in review:
+        lines.extend(('', f'Bond target is {target_name}.'))
     if review['details']:
         lines.extend(('', review['details']))
     if review['allowed']:

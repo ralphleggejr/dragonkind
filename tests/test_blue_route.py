@@ -7,11 +7,11 @@ from dragonbot.threshing_guide import GUIDE, SCENES
 
 
 class BlueRouteTests(unittest.TestCase):
-    def follow_guide_menus(self, stage, scene_ids):
+    def follow_guide_menus(self, stage, scene_ids, *, target='blue'):
         actions = []
         for scene in scene_ids:
             labels = [choice['label'] for choice in SCENES[scene]['choices']]
-            chosen = choose_blue(stage, labels)
+            chosen = choose_blue(stage, labels, target=target)
             self.assertEqual(chosen.label, labels[chosen.choice_index])
             actions.append(chosen.label)
             stage = chosen.next_stage
@@ -45,6 +45,75 @@ class BlueRouteTests(unittest.TestCase):
         self.assertEqual(stage, 'blue_result')
         self.assertIn(stage, BLUE_TERMINALS)
         self.assertEqual(blue_expected(stage), ())
+
+    def test_brown_target_uses_highlighted_tail_bonding_path(self):
+        stage, actions = self.follow_guide_menus('red_valley_bonding', (
+            'red_valley_bonding', 'red_valley_departure', 'meadow', 'brown_dragon_bonding',
+            'brown_dragon_confirmation', 'brown_dragon_chase', 'brown_dragon_tail_mount',
+            'brown_dragon_tail_response',
+        ), target='brown')
+        self.assertEqual(actions, [
+            'Is not your dragon, leave', 'That was close', 'Approach the Brown', 'Run after the Brown',
+            'Your heart is sure.', 'Mount the Brown’s tail', 'Throw your weight', 'You’ll charm it',
+        ])
+        self.assertIn(stage, BLUE_TERMINALS)
+        self.assertEqual(stage, 'brown_result')
+        self.assertEqual(blue_expected(stage, target='brown'), ())
+
+    def test_meadow_selects_the_configured_target_and_never_substitutes_for_brown(self):
+        orange = 'Approach the Orange'
+        brown = 'Approach the Brown'
+        blue = 'Approach the Blue'
+        self.assertEqual(blue_expected('meadow', target='brown'), (brown,))
+        self.assertEqual(choose_blue('meadow', [orange, brown]).label, orange)
+        self.assertEqual(choose_blue('meadow', [blue, orange, brown]).label, blue)
+        for labels in ([orange, brown], [blue, orange, brown], [brown, blue, orange]):
+            self.assertEqual(choose_blue('meadow', labels, target='brown').label, brown)
+            self.assertTrue(recognized_blue_menu('meadow', labels, target='brown'))
+        for labels in ([blue, orange], [brown], [brown, orange, 'Attack the Blue dragon'],
+                       [brown, orange, 'Follow the shadow'], [brown, 'Approach the Brown Dragon', orange]):
+            with self.subTest(labels=labels), self.assertRaises(StoryPositionError):
+                choose_blue('meadow', labels, target='brown')
+        with self.assertRaises(StoryPositionError):
+            choose_blue('meadow', [blue, brown, orange, 'Follow the shadow'])
+
+    def test_brown_target_can_take_the_documented_crossover_at_blue_confirmation(self):
+        stage = 'blue_dragon_bonding'
+        labels = ['Change to Orange', 'Change to Brown', 'Absolutely, Blue Dragon']
+        self.assertEqual(choose_blue(stage, labels, target='brown'),
+                         BlueChoice(labels[1], 'brown_dragon_bonding', 1))
+        self.assertEqual(choose_blue(stage, labels).label, labels[2])
+        self.assertTrue(recognized_blue_menu(stage, labels, target='brown'))
+        with self.assertRaises(StoryPositionError):
+            choose_blue(stage, [labels[0], labels[2]], target='brown')
+
+    def test_brown_target_scopes_guide_and_review_to_its_own_route(self):
+        labels = ['Approach the Blue', 'Approach the Orange', 'Walk toward the Brown dragon']
+        self.assertEqual(blue_guide_fallback('meadow', labels, self.fail, target='brown'),
+                         (BlueChoice(labels[2], 'brown_dragon_bonding', 2), 'guide'))
+        self.assertTrue(recognized_blue_menu('meadow', labels, target='brown'))
+        self.assertEqual(blue_guide_fallback('meadow', ['Hide from the Brown dragon', 'Approach the Orange'],
+                                            lambda *_: (0, 1), target='brown'), (None, 'openai'))
+        labels = ['Wait for a better angle', 'Fling your whole body into the effort']
+        stage = 'brown_dragon_tail_mount'
+
+        def advice(*_):
+            return (1, 0)
+
+        choice = BlueChoice(labels[1], 'brown_dragon_tail_response', 1)
+        self.assertEqual(blue_review_candidates(stage, labels, target='brown'), [choice])
+        self.assertEqual(blue_guide_fallback(stage, labels, advice, target='brown'), (choice, 'openai'))
+        self.assertEqual(blue_guide_fallback(stage, [labels[0], 'Cling in place'], advice, target='brown'),
+                         (None, 'openai'))
+        self.assertEqual(blue_review_candidates(stage, labels), [])
+        self.assertEqual(blue_guide_fallback(stage, labels, self.fail), (None, None))
+        self.assertFalse(recognized_blue_menu(stage, ['Wait for a better angle', 'Throw your weight']))
+        self.assertEqual(blue_expected('orange_dragon_bonding', target='brown'), ())
+        for stage, labels in (('blue_dragon_mount', ['Move slowly forward']),
+                              ('orange_dragon_bonding', ['Absolutely sure Orange']),
+                              ('brown_dragon_tail_response', ['Hope for a clean death', 'You’ll charm it', 'Follow the shadow'])):
+            with self.subTest(stage=stage), self.assertRaises(StoryPositionError):
+                choose_blue(stage, labels, target='brown')
 
     def test_orange_fallback_requires_a_corroborated_meadow(self):
         for labels in (

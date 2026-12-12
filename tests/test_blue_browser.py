@@ -12,13 +12,14 @@ from playwright.sync_api import sync_playwright
 
 from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, follow_blue_route,
                                story_control_snapshot, tree_choice_group)
-from dragonbot.blue_report import begin_blue_round
+from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import StoryPositionError
 
 
 ACCOUNT = 'reader@example.test'
 ROUTE = {'blue_mode': True, 'accounts': [ACCOUNT], 'cooldown_seconds': 14400}
 BLUE_SUCCESS = 'You bonded with a Blue dragon.'
+BROWN_SUCCESS = 'You bonded with a Brown dragon.'
 
 # Each menu contains its real alternatives, including the second, fatal "Do nothing".
 # Expected choices stay independent of their order in the browser.
@@ -70,6 +71,13 @@ BLUE_CHOICES = [
     ('Launch yourself right', ['Hold steady', 'Launch yourself right']),
     ('Bring down an empire', ['I want revenge', 'Defend the helpless', 'Bring down an empire', 'You already know']),
     ('Move slowly forward', ['Seize chance to mount', 'Hold still', 'Move slowly forward']),
+]
+BROWN_CHOICES = [
+    ('Run after the Brown', ['Run after the Brown']),
+    ('Your heart is sure.', ['On second thought….', 'Your heart is sure.']),
+    ('Mount the Brown’s tail', ['Shout at it to stop', 'Indecisively chase it', 'Mount the Brown’s tail']),
+    ('Throw your weight', ['Wait for a better angle', 'Throw your weight']),
+    ('You’ll charm it', ['Hope for a clean death', 'You’ll charm it', 'It’s already talking to you']),
 ]
 ORANGE_CHOICES = [
     ('Absolutely sure Orange', ['On second thought…', 'Absolutely sure Orange']),
@@ -159,9 +167,11 @@ class BlueBrowserFlow(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False):
-        state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
-        begin_blue_round(state, [ACCOUNT])
+    def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False, state=None):
+        if state is None:
+            state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
+            begin_blue_round(state, [ACCOUNT])
+        entry = 'Continue your story' if state['accounts'][ACCOUNT].get('blue_attempt') else 'Brave Threshing'
         requests, selected = [], []
         context = self.browser.new_context()
         self.addCleanup(context.close)
@@ -172,7 +182,7 @@ class BlueBrowserFlow(unittest.TestCase):
             path = urlsplit(intercept.request.url).path
             requests.append(path)
             if path == '/archway':
-                body = '<button type="submit" onclick="location.href=\'/play\'">Brave Threshing</button>'
+                body = f'<button type="submit" onclick="location.href=\'/play\'">{entry}</button>'
             elif path == '/play':
                 body = story_fixture([menu for _, menu in steps], meadow, late_option, result, hidden_first)
             elif path == '/rotunda':
@@ -211,6 +221,58 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertEqual(result['outcome'], 'blue_bond')
         self.assertIn('Blue dragon', result['evidence']['bond_text'])
         self.assertEqual(state['accounts'][ACCOUNT].get('checklist_completed', {}), {})
+
+    def brown_goal_state(self, saved_stage=None):
+        peers = ['blue-one@example.test', 'blue-two@example.test']
+        state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
+        begin_blue_round(state, [*peers, ACCOUNT])
+        for peer in peers:
+            evidence = {'bond_text': BLUE_SUCCESS, 'confirmed_at': datetime.now(timezone.utc).isoformat()}
+            self.assertTrue(record_blue_result(state, peer, 'blue_bond', peer, evidence))
+        if saved_stage:
+            attempt = {
+                'id': 'legacy', 'round_id': state['blue_round']['id'], 'stage': saved_stage, 'accepted': [],
+            }
+            if saved_stage.startswith('brown_dragon_'):
+                attempt['target'] = 'brown'
+            state['accounts'][ACCOUNT]['blue_attempt'] = attempt
+        return state
+
+    def test_third_account_bonds_brown_even_when_blue_appears(self):
+        prefix = ENTRY_CHOICES + BROWN_RECIPE + VALLEY_CHOICES
+        steps = prefix + [('Approach the Brown', ['Approach the Orange', 'Approach the Blue', 'Approach the Brown'])]
+        steps += BROWN_CHOICES
+        with patch('dragonbot.__main__.observe_blue_meadow') as observe:
+            state, selected, _, error = self.exercise(steps, BROWN_SUCCESS, meadow=len(prefix),
+                                                      state=self.brown_goal_state())
+        self.assertIsNone(error)
+        observe.assert_not_called()
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['outcome'], 'brown_bond')
+        self.assertEqual(result['evidence']['bond_text'], BROWN_SUCCESS)
+
+    def test_saved_blue_confirmation_can_cross_over_to_brown(self):
+        steps = [('Change to Brown', BLUE_CHOICES[0][1]), *BROWN_CHOICES]
+        state, selected, _, error = self.exercise(steps, BROWN_SUCCESS,
+                                                  state=self.brown_goal_state('blue_dragon_bonding'))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'brown_bond')
+
+    def test_an_already_confirmed_blue_branch_keeps_its_legacy_target(self):
+        state, selected, _, error = self.exercise(BLUE_CHOICES[1:], BLUE_SUCCESS,
+                                                  state=self.brown_goal_state('blue_dragon_approach'))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in BLUE_CHOICES[1:]])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
+    def test_brown_route_does_not_credit_a_result_naming_blue(self):
+        state, selected, _, error = self.exercise(BROWN_CHOICES, BLUE_SUCCESS,
+                                                  state=self.brown_goal_state('brown_dragon_bonding'))
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertEqual(selected, [choice for choice, _ in BROWN_CHOICES])
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
 
     def test_uses_guide_and_openai_wording_matches_in_order_and_saves_them_for_the_report(self):
         red_exit = 'This is not your dragon. Back away.'

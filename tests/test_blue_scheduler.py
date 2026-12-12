@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dragonbot.__main__ import REQUIRED, configuration, handle_account_failure, poll_route_review, run_scheduler
-from dragonbot.blue_report import begin_blue_round, record_blue_result
+from dragonbot.blue_report import begin_blue_round, blue_target, record_blue_result
 from dragonbot.core import load_state
 from dragonbot.replay import CHECKLIST_SHADOW_REASON, release_saved_checklist_shadows
 from dragonbot.retries import protected_pause
@@ -65,7 +65,7 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(saved['accounts'][untouched], prior_record)
         self.assertEqual(saved['blue_round']['number'], 2)
         notify.assert_called_once()
-        self.assertIn('0 of 3 accounts bonded with Blue', notify.call_args.args[1])
+        self.assertIn('Goal progress — Blue 0/2, Brown 0/1.', notify.call_args.args[1])
 
     def test_blue_error_uses_the_existing_timed_email_review_in_its_own_scope(self):
         account = BLUE_ACCOUNTS[0]
@@ -83,6 +83,54 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(review['retry_without_reply_at'], 4600)
         self.assertEqual(saved['route_review'], {'account': 'other@example.com'})
         self.assertIn('retry this account in one hour', notify.call_args.args[1])
+
+    def test_third_account_switches_to_brown_before_reporting_the_round(self):
+        targets = []
+
+        def bond(_engine, _route, state, account, headless):
+            target = blue_target(state, account)
+            targets.append((account, target))
+            evidence = {'bond_text': f'You bonded with a {target.title()} dragon.',
+                        'confirmed_at': '2026-12-12T20:00:00+00:00'}
+            self.assertTrue(record_blue_result(state, account, f'{target}_bond', account, evidence))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.configuration', return_value={'accounts': BLUE_ACCOUNTS, 'blue_mode': True}), \
+                 patch('playwright.sync_api.sync_playwright'), patch('dragonbot.__main__.run_account', side_effect=bond), \
+                 patch('dragonbot.__main__.notify') as notify:
+                run_scheduler()
+            saved = load_state(path)
+        self.assertEqual(targets, list(zip(BLUE_ACCOUNTS, ['blue', 'blue', 'brown'])))
+        self.assertEqual(set(saved['blue_bonds']), set(BLUE_ACCOUNTS[:2]))
+        self.assertEqual(set(saved['brown_bonds']), {BLUE_ACCOUNTS[2]})
+        notify.assert_called_once()
+        self.assertIn('Goal progress — Blue 2/2, Brown 1/1.', notify.call_args.args[1])
+
+    def test_retargets_a_saved_blue_confirmation_review_with_a_verified_brown_exit(self):
+        first, second, account = BLUE_ACCOUNTS
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        evidence = {'bond_text': 'You bonded with a Blue dragon.', 'confirmed_at': '2026-12-12T20:00:00+00:00'}
+        for peer in (first, second):
+            self.assertTrue(record_blue_result(state, peer, 'blue_bond', peer, evidence))
+        stage = 'blue_dragon_bonding'
+        attempt = {'id': 'old-blue-attempt', 'round_id': round_id, 'stage': stage}
+        record = {'status': 'retry_wait', 'next_run': 3000, 'retry_at': 4000, 'blue_attempt': attempt}
+        state['accounts'][account] = record
+        review = {'account': account, 'blue_round_id': round_id, 'attempt_id': attempt['id'], 'stage': stage,
+                  'expected': ['Absolutely, Blue Dragon'], 'allowed': [1], 'notice_count': 1, 'token': 'old-review',
+                  'options': ['Absolutely, Blue Dragon', 'Change to Orange', 'Change to Brown'],
+                  'reason': 'The live menu differs from the menu approved by email', 'retry_without_reply_at': 4000}
+        state['blue_review'] = review
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.read_review_reply', return_value=None):
+            poll_route_review(state, review, 1000)
+        self.assertEqual(review['answer'], 'retry')
+        self.assertEqual(record['retry_at'], 3000)
 
     def test_upgrade_clears_nine_saved_shadow_pauses_but_schedules_only_blue_accounts(self):
         all_accounts = json.loads(Path('route.json').read_text())['accounts']

@@ -8,14 +8,22 @@ from .replay_report import cooldown_dates
 
 OUTCOME_LINES = {
     'blue_bond': ('x', 'Bonded with Blue'),
+    'brown_bond': ('x', 'Bonded with Brown'),
     'orange_death': (' ', 'Died at the Orange dragon'),
     'died': (' ', 'Died before bonding'),
 }
+BOND_COLORS = {'blue_bond': 'blue', 'brown_bond': 'brown'}
+BLUE_BOND_GOAL = 2
+BROWN_BOND_GOAL = 1
 GUIDE_SOURCES = {'guide': 'PDF guide', 'openai': 'OpenAI'}
 
 
 def _new_blue_round(number, accounts):
     return {'id': uuid4().hex, 'number': number, 'accounts': list(accounts), 'results': {}}
+
+
+def _retired_accounts(state):
+    return set(state.get('blue_bonds', {})).union(state.get('brown_bonds', {}))
 
 
 def begin_blue_round(state, accounts):
@@ -25,7 +33,7 @@ def begin_blue_round(state, accounts):
         raise RuntimeError('Blue Dragon rounds require distinct configured accounts')
     current = state.get('blue_round')
     if current is not None:
-        original = set(current['accounts']).union(state.get('blue_bonds', {}))
+        original = set(current['accounts']) | _retired_accounts(state)
         if set(accounts) != original:
             raise RuntimeError('Blue Dragon rounds require their original configured accounts')
         return False
@@ -38,7 +46,7 @@ def blue_pending_accounts(state):
     current = state.get('blue_round')
     if current is None:
         return []
-    bonds = state.get('blue_bonds', {})
+    bonds = _retired_accounts(state)
     return [account for account in current['accounts']
             if account not in current['results'] and account not in bonds]
 
@@ -52,7 +60,7 @@ def _verified_blue_result(result):
     if (not isinstance(outcome, str) or outcome not in OUTCOME_LINES
             or not isinstance(attempt_id, str) or not attempt_id.strip() or not isinstance(evidence, dict)):
         return False
-    if outcome == 'blue_bond':
+    if outcome in BOND_COLORS:
         bond_text = evidence.get('bond_text')
         confirmed_at = evidence.get('confirmed_at')
         if not isinstance(bond_text, str) or not bond_text.strip() or not isinstance(confirmed_at, str):
@@ -66,14 +74,30 @@ def _verified_blue_result(result):
             and cooldown_dates(evidence) is not None)
 
 
-def record_blue_result(state, account, outcome, attempt_id, evidence):
-    """Record a verified bond or a death with confirmed cooldown for this round."""
+def _bonded_accounts(state, color):
+    saved = state.get(f'{color}_bonds', {})
+    current = (state.get('blue_round') or {}).get('results', {})
+    return {account for records in (saved, current) for account, result in records.items()
+            if _verified_blue_result(result) and result['outcome'] == f'{color}_bond'}
+
+
+def blue_target(state, account):
+    """Assign Brown after two other accounts have verified Blue bonds."""
+    blue_bonds = _bonded_accounts(state, 'blue') - {account}
+    return 'brown' if len(blue_bonds) >= BLUE_BOND_GOAL else 'blue'
+
+
+def record_blue_result(state, account, outcome, attempt_id, evidence, *, target=None):
+    """Record a verified bond or death, honoring an already committed route target."""
     current = state.get('blue_round')
     if current is None or account not in blue_pending_accounts(state):
         return False
     result = {'outcome': outcome, 'attempt_id': attempt_id, 'evidence': evidence}
     if not _verified_blue_result(result) or any(
             attempt_id == saved['attempt_id'] for saved in current['results'].values()):
+        return False
+    color = BOND_COLORS.get(outcome)
+    if color and color != (target if target is not None else blue_target(state, account)):
         return False
     result['evidence'] = evidence.copy()
     current['results'][account] = result
@@ -113,9 +137,11 @@ def finish_blue_round(state, path, notify, recipient, retry_seconds, now):
         return False
 
     number = current['number']
-    successes = [account for account in accounts if results[account]['outcome'] == 'blue_bond']
     title = f'Dragonkind Blue Dragon round {number} checklist'
-    lines = [f'{len(successes)} of {len(accounts)} accounts bonded with Blue.', '']
+    blue_count = min(len(_bonded_accounts(state, 'blue')), BLUE_BOND_GOAL)
+    brown_count = min(len(_bonded_accounts(state, 'brown')), BROWN_BOND_GOAL)
+    progress = f'Goal progress — Blue {blue_count}/{BLUE_BOND_GOAL}, Brown {brown_count}/{BROWN_BOND_GOAL}.'
+    lines = [progress, '']
     for account in accounts:
         mark, label = OUTCOME_LINES[results[account]['outcome']]
         lines.append(f'[{mark}] {account} — {label}')
@@ -138,10 +164,12 @@ def finish_blue_round(state, path, notify, recipient, retry_seconds, now):
 
     current.pop('report_retry_at')
     state.setdefault('blue_round_history', []).append(current)
-    bonds = state.setdefault('blue_bonds', {})
-    for account in successes:
-        bonds[account] = {'round_id': current['id'], **results[account]}
-    state['blue_round'] = _new_blue_round(number + 1, [account for account in accounts if account not in bonds])
+    for account, result in results.items():
+        color = BOND_COLORS.get(result['outcome'])
+        if color:
+            state.setdefault(f'{color}_bonds', {})[account] = {'round_id': current['id'], **result}
+    retired = _retired_accounts(state)
+    state['blue_round'] = _new_blue_round(number + 1, [account for account in accounts if account not in retired])
     save_state(path, state)
-    print(f'Blue Dragon round {number} report sent. {len(successes)} of {len(accounts)} bonded with Blue.', flush=True)
+    print(f'Blue Dragon round {number} report sent. {progress}', flush=True)
     return True

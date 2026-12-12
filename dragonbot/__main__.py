@@ -20,7 +20,7 @@ from .checklist import (CHOICES, ENTRY, ROUTES, accept_choice, accepted_label_ma
 from .replay import (attempt_matches_replay, begin_replay, continuing_earlier_story,
     release_saved_checklist_shadows, replay_route, resume_archived_story, valid_earlier_story)
 from .replay_report import finish_verified_row, verified_row_credit
-from .blue_report import (begin_blue_round, blue_pending_accounts, finish_blue_round,
+from .blue_report import (begin_blue_round, blue_pending_accounts, blue_target, finish_blue_round,
     record_blue_guide_event, record_blue_result)
 from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_guide_fallback, blue_review_candidates,
     choose_blue, recognized_blue_menu)
@@ -39,10 +39,11 @@ REVIEW_POLL_SECONDS = 60
 ROUTE_REVIEW_TIMEOUT_SECONDS = 3600
 TREE_OBSERVATION_SECONDS = 60
 BLUE_MEADOW_OBSERVATION_SECONDS = 60
-BLUE_BOND_RESULT = re.compile(
-    r'^(?:bonded|you (?:have )?(?:successfully )?bonded (?:with )?(?:a |the )?(?:navy )?blue dragon)[.!]?$',
+BOND_RESULTS = {color: re.compile(
+    rf'^(?:bonded|you (?:have )?(?:successfully )?bonded (?:with )?(?:a |the )?{name} dragon)[.!]?$',
     re.IGNORECASE,
-)
+) for color, name in {'blue': '(?:navy )?blue', 'brown': 'brown'}.items()}
+BOND_STATUSES = {'blue_bond': 'blue_bonded', 'brown_bond': 'brown_bonded'}
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
             'SIGN_OUT_SELECTOR', 'MFA_ORIGINAL_SENDER', 'COOLDOWN_SELECTOR']
@@ -204,10 +205,11 @@ class TreeCheckpointReview(StoryPositionError):
 
 
 class BlueShadowReview(TreeCheckpointReview):
-    def __init__(self, stage, options):
-        super().__init__('A Blue route story option mentions shadow')
+    def __init__(self, stage, options, *, target='blue'):
+        super().__init__(f'A {target.title()} route story option mentions shadow')
         self.stage = stage
         self.options = options
+        self.target = target
 
 
 CHOICE_OPTIONS_JS = """(group) => {
@@ -1081,7 +1083,7 @@ def follow_checklist(page, route, state, account, rechecking_open_menu=False):
     raise StoryPositionError('Story exceeded its supported continuation limit')
 
 
-def blue_menu_snapshot(page, group, stage):
+def blue_menu_snapshot(page, group, stage, *, target='blue'):
     snapshot = (checkpoint_snapshot(page, None) if group is None else group.evaluate(
         '(group) => group.isConnected ? (' + CHOICE_OPTIONS_JS + ')(group) : null'))
     if snapshot is None:
@@ -1091,13 +1093,13 @@ def blue_menu_snapshot(page, group, stage):
         try:
             live = checkpoint_snapshot(page, live_group)
             if shadow(option['text'] for option in live['options']):
-                raise BlueShadowReview(stage, live['options'])
+                raise BlueShadowReview(stage, live['options'], target=target)
         finally:
             if live_group is not None:
                 live_group.dispose()
-        raise StoryPositionError('The Blue route menu was replaced while checking its choices')
+        raise StoryPositionError(f'The {target.title()} route menu was replaced while checking its choices')
     if shadow(option['text'] for option in snapshot['options']):
-        raise BlueShadowReview(stage, snapshot['options'])
+        raise BlueShadowReview(stage, snapshot['options'], target=target)
     return snapshot
 
 
@@ -1126,15 +1128,30 @@ def observe_blue_meadow(page, group):
     return not marker['changed']
 
 
+def bond_target_for_attempt(state, account, attempt):
+    if attempt:
+        stage = attempt['stage']
+        can_switch = stage in ('meadow', 'blue_dragon_bonding') and not attempt.get('pending')
+        if not can_switch and (stage in BLUE_TERMINALS or stage.startswith(
+                ('blue_dragon_', 'brown_dragon_', 'orange_dragon_')) or stage == 'meadow'):
+            return attempt.get('target', 'blue')
+    return blue_target(state, account)
+
+
 def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
     """Play the documented center route and save only observed outcomes."""
     record = state['accounts'][account]
     attempt = record.get('blue_attempt')
     round_id = state['blue_round']['id']
     if attempt and attempt['round_id'] != round_id:
-        raise StoryPositionError('The saved Blue story belongs to a different round')
+        raise StoryPositionError('The saved bonding story belongs to a different round')
+    bond_target = bond_target_for_attempt(state, account, attempt)
+    dragon = bond_target.title()
+    if attempt and attempt.get('target', 'blue') != bond_target:
+        attempt['target'] = bond_target
+        save_state(STATE, state)
     history = StoryOptionHistory(STATE.with_name('story-options.json'))
-    bond_marker = page.get_by_text(BLUE_BOND_RESULT).filter(visible=True)
+    bond_marker = page.get_by_text(BOND_RESULTS[bond_target]).filter(visible=True)
     meadow_observed = False
     advisor = advise_guide_menu if os.environ.get('OPENAI_API_KEY', '').strip() else None
     onward_labels = {normalized(label) for label in (*ENTRY, 'Continue')}
@@ -1160,7 +1177,7 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
 
         if not actions:
             if rechecking_open_menu:
-                raise StoryPositionError('The open Blue story no longer shows the reviewed menu')
+                raise StoryPositionError(f'The open {dragon} story no longer shows the reviewed menu')
             if attempt and finish_known_death_pages(page):
                 record['death_screen_seen'] = True
                 attempt['death_outcome'] = 'orange_death' if stage == 'orange_result' and not attempt.get('pending') else 'died'
@@ -1170,87 +1187,93 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
                 record.update(status='cooldown', step=0)
                 save_state(STATE, state)
                 return
-            if stage == 'blue_result' and attempt and not attempt.get('pending') and bond_marker.count() == 1:
+            if stage == f'{bond_target}_result' and attempt and not attempt.get('pending') and bond_marker.count() == 1:
                 wait_rendered(page, bond_marker)
                 evidence = {'bond_text': bond_marker.inner_text().strip(),
                             'confirmed_at': datetime.now().astimezone().isoformat()}
-                if not record_blue_result(state, account, 'blue_bond', attempt['id'], evidence):
-                    raise StoryPositionError('The Blue bond could not be recorded for the current round')
+                if not record_blue_result(state, account, f'{bond_target}_bond', attempt['id'], evidence,
+                                          target=bond_target):
+                    raise StoryPositionError(f'The {dragon} bond could not be recorded for the current round')
                 record.pop('blue_attempt')
-                record.update(status='blue_bonded', step=0)
+                record.update(status=BOND_STATUSES[f'{bond_target}_bond'], step=0)
                 save_state(STATE, state)
-                print(f'Blue Dragon bond confirmed for {account}.', flush=True)
+                print(f'{dragon} Dragon bond confirmed for {account}.', flush=True)
                 return
             onward = [row for row in rows if normalized(row['text']) in onward_labels]
             if len(onward) != 1:
-                raise StoryPositionError('Expected one Blue story continuation or an explicit result')
+                raise StoryPositionError(f'Expected one {dragon} story continuation or an explicit result')
             row = onward[0]
             label = normalized(row['text'])
             if label == 'brave threshing' and row['tag'] == 'BUTTON':
-                attempt = {'id': uuid4().hex, 'round_id': round_id, 'stage': BLUE_START, 'accepted': []}
+                bond_target = blue_target(state, account)
+                dragon = bond_target.title()
+                bond_marker = page.get_by_text(BOND_RESULTS[bond_target]).filter(visible=True)
+                attempt = {'id': uuid4().hex, 'round_id': round_id, 'stage': BLUE_START,
+                           'target': bond_target, 'accepted': []}
                 record['blue_attempt'] = attempt
                 save_state(STATE, state)
-                print(f'{account} starting the Blue Dragon route.', flush=True)
+                print(f'{account} starting the {dragon} Dragon route.', flush=True)
             elif not attempt and label != 'brave threshing':
-                raise StoryPositionError('The open story has no saved Blue route or checklist attempt')
+                raise StoryPositionError('The open story has no saved bonding or checklist attempt')
             click_transition(page, story_controls(page).nth(row['index']))
             continue
 
         group = tree_choice_group(page, actions)
         try:
-            blue_menu_snapshot(page, group, stage)
+            blue_menu_snapshot(page, group, stage, target=bond_target)
             if group is not None:
                 wait_choice_options(page, story_controls(page).nth(actions[0]['index']))
                 actions = [row for row in story_control_snapshot(page) if row['tag'] == 'LABEL' and row['painted']]
-            snapshot = blue_menu_snapshot(page, group, stage)
-            history.record(stage, 'blue', snapshot['options'])
+            snapshot = blue_menu_snapshot(page, group, stage, target=bond_target)
+            history.record(stage, bond_target, snapshot['options'])
             labels = [row['text'] for row in actions]
             menu = sorted(fingerprint(labels))
             if (not snapshot['settled'] or not all(option['enabled'] for option in snapshot['options'])
                     or sorted(fingerprint(option['text'] for option in snapshot['options'])) != menu):
-                raise StoryPositionError('Could not verify every enabled option on the Blue route menu')
+                raise StoryPositionError(f'Could not verify every enabled option on the {dragon} route menu')
             if not attempt:
-                raise StoryPositionError('The open story could not be tied to a saved Blue attempt')
+                raise StoryPositionError(f'The open story could not be tied to a saved {dragon} attempt')
             if attempt.get('pending') and attempt['pending'] != {'stage': stage, 'options': menu}:
-                raise StoryPositionError('An interrupted Blue route choice could not be verified')
+                raise StoryPositionError(f'An interrupted {dragon} route choice could not be verified')
             if stage in BLUE_TERMINALS:
-                raise StoryPositionError('Unexpected choice menu after the last documented Blue route action')
+                raise StoryPositionError(f'Unexpected choice menu after the last documented {dragon} route action')
 
             saved_review = state.get('blue_review', {})
             answer = saved_review.get('answer')
             choice_source = None
             try:
-                if type(answer) is int and 'expected' in saved_review:
+                if (type(answer) is int and 'expected' in saved_review
+                        and saved_review.get('target', 'blue') == bond_target):
                     if (saved_review['account'] != account or saved_review['blue_round_id'] != round_id
                             or saved_review['attempt_id'] != attempt['id'] or saved_review['stage'] != stage
                             or sorted(fingerprint(saved_review['options'])) != menu or answer not in saved_review['allowed']):
-                        raise StoryPositionError('The live Blue menu differs from the menu approved by email')
+                        raise StoryPositionError(f'The live {dragon} menu differs from the menu approved by email')
                     approved = normalized(saved_review['options'][answer - 1])
-                    matched = [choice for choice in blue_review_candidates(stage, labels)
+                    matched = [choice for choice in blue_review_candidates(stage, labels, target=bond_target)
                                if normalized(choice.label) == approved]
                     if len(matched) != 1:
-                        raise StoryPositionError('The approved Blue route choice is unavailable')
+                        raise StoryPositionError(f'The approved {dragon} route choice is unavailable')
                     selection = matched[0]
                 else:
                     try:
-                        selection = choose_blue(stage, labels)
+                        selection = choose_blue(stage, labels, target=bond_target)
                     except StoryPositionError:
-                        if (advisor and stage == 'meadow' and len(labels) == 2 and not meadow_observed
+                        if (advisor and bond_target == 'blue' and stage == 'meadow' and len(labels) == 2 and not meadow_observed
                                 and not any(re.search(r'\bblue\b', normalized(label)) for label in labels)):
                             # Look for a late Blue choice before consulting on an Orange fallback.
                             meadow_observed = observe_blue_meadow(page, group)
                             continue
-                        selection, choice_source = blue_guide_fallback(stage, labels, advisor)
+                        selection, choice_source = blue_guide_fallback(stage, labels, advisor, target=bond_target)
                         if selection is None:
                             if choice_source and record_blue_guide_event(
                                     state, account, stage, choice_source, 'unresolved'):
                                 save_state(STATE, state)
                             raise
             except StoryPositionError as error:
-                allowed = [choice.choice_index + 1 for choice in blue_review_candidates(stage, labels)
+                allowed = [choice.choice_index + 1 for choice in blue_review_candidates(stage, labels, target=bond_target)
                            if menu.count(normalized(choice.label)) == 1]
                 raise ChoiceReviewRequired(error, attempt, stage, labels,
-                                           expected=blue_expected(stage), allowed=allowed) from error
+                                           expected=blue_expected(stage, target=bond_target), allowed=allowed) from error
 
             if stage == 'meadow' and selection.next_stage == 'orange_dragon_bonding' and not meadow_observed:
                 meadow_observed = observe_blue_meadow(page, group)
@@ -1258,16 +1281,16 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
             target = story_controls(page).nth(actions[selection.choice_index]['index'])
 
             def before_action(action):
-                current = blue_menu_snapshot(page, group, stage)
+                current = blue_menu_snapshot(page, group, stage, target=bond_target)
                 if (sorted(fingerprint(option['text'] for option in current['options'])) != menu
                         or not all(option['enabled'] for option in current['options'])
                         or normalized(target.inner_text()) != normalized(selection.label)):
-                    raise StoryPositionError('The Blue route choice changed before it could be submitted')
+                    raise StoryPositionError(f'The {dragon} route choice changed before it could be submitted')
                 if action == 'before submission' or group is None:
                     attempt['pending'] = {'stage': stage, 'options': menu}
                     save_state(STATE, state)
 
-            print(f'Story choice for {account} (Blue route, {stage}): {selection.label}', flush=True)
+            print(f'Story choice for {account} ({dragon} route, {stage}): {selection.label}', flush=True)
             try:
                 if choice_source == 'openai' and group is not None:
                     before_action('after lookup')
@@ -1290,7 +1313,7 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
         finally:
             if group is not None:
                 group.dispose()
-    raise StoryPositionError('Blue route exceeded the supported number of story scenes')
+    raise StoryPositionError(f'{dragon} route exceeded the supported number of story scenes')
 
 
 def logout_after_death(page, on_cooldown=None):
@@ -1397,7 +1420,8 @@ def story_failure_details(state, account, blue_mode=False):
     lines = []
     if blue_mode:
         blue = record.get('blue_attempt', {})
-        lines.extend(('Assigned route: Blue Dragon', f'Expected stage: {blue.get("stage", "story entry")}'))
+        dragon = bond_target_for_attempt(state, account, blue).title()
+        lines.extend((f'Assigned route: {dragon} Dragon', f'Expected stage: {blue.get("stage", "story entry")}'))
         if blue.get('accepted'):
             last = blue['accepted'][-1]
             lines.append(f"Last accepted choice ({last['stage']}): {last['label']}")
@@ -1467,8 +1491,12 @@ def saved_blue_menu_now_recognized(state, review, record):
             or attempt.get('round_id') != review.get('blue_round_id')
             or review.get('blue_round_id') != state.get('blue_round', {}).get('id')):
         return False
-    expected = f'Expected one Blue route option at {stage.replace("_", " ")}, found 0)'
-    return review['reason'].endswith(expected) and recognized_blue_menu(stage, review['options'])
+    review_target = review.get('target', 'blue')
+    target = bond_target_for_attempt(state, review['account'], attempt)
+    expected = f'Expected one {review_target.title()} route option at {stage.replace("_", " ")}, found 0)'
+    retargeted = target != review_target and stage in ('meadow', 'blue_dragon_bonding')
+    return (retargeted or review['reason'].endswith(expected)) and recognized_blue_menu(
+        stage, review['options'], target=target)
 
 
 def poll_route_review(state, review, now):
@@ -1495,7 +1523,7 @@ def poll_route_review(state, review, now):
         message = f'Accepted the route review reply for {account}.'
     elif saved_blue_menu_now_recognized(state, review, record):
         answer = 'retry'
-        message = f'The guide now recognizes the saved Blue menu for {account}. Rechecking the live story.'
+        message = f'The guide now recognizes the saved menu for {account}. Rechecking the live story.'
     elif now >= review['retry_without_reply_at']:
         answer = 'timeout_retry'
         message = f'Route review timed out for {account}. Retrying without a reply when eligible.'
@@ -1519,8 +1547,8 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
         return
     if blue_mode and account in state['blue_round']['results']:
         outcome = state['blue_round']['results'][account]['outcome']
-        record.update(status='blue_bonded' if outcome == 'blue_bond' else 'cooldown', step=0)
-        queue_account_notification(state, account, f'Dragonkind error after recording a Blue run - {account}',
+        record.update(status=BOND_STATUSES.get(outcome, 'cooldown'), step=0)
+        queue_account_notification(state, account, f'Dragonkind error after recording a bonding run - {account}',
                                    f'Account: {account}\nError: {reason}\nThe verified result is saved.', page)
         return
     key = review_key(blue_mode)
@@ -1532,7 +1560,8 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
     refresh_global_pause(state, configured_accounts if configured_accounts is not None else list(state['accounts']))
     if review_scope(state, blue_mode):
         review = new_review(state, account, reason, details, choice_review, now + ROUTE_REVIEW_TIMEOUT_SECONDS,
-                            blue_mode=blue_mode)
+                            blue_mode=blue_mode,
+                            target=bond_target_for_attempt(state, account, record.get('blue_attempt')) if blue_mode else None)
         state[key] = review
         attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:
@@ -1617,7 +1646,7 @@ def wait_for_reply_with_browser(page, route, state, account):
                 group = tree_choice_group(page, story_control_snapshot(page))
                 try:
                     if 'expected' in review:
-                        blue_menu_snapshot(page, group, review['stage'])
+                        blue_menu_snapshot(page, group, review['stage'], target=review.get('target', 'blue'))
                     else:
                         snapshot = checkpoint_snapshot(page, group)
                         options = snapshot['options']
@@ -1773,8 +1802,9 @@ def play(browser, route, state, account, restart_browser=None):
             state.pop(key)
         checks = record.get('tree_checkpoint_checks', [])
         if isinstance(error, BlueShadowReview):
-            StoryOptionHistory(STATE.with_name('story-options.json')).record(error.stage, 'blue', error.options)
-            lines = ['The Blue route paused before advancing this scene.', f'Stage: {error.stage}', 'Options:']
+            StoryOptionHistory(STATE.with_name('story-options.json')).record(error.stage, error.target, error.options)
+            lines = [f'The {error.target.title()} route paused before advancing this scene.',
+                     f'Stage: {error.stage}', 'Options:']
             lines.extend(f"- {option['text']}" for option in error.options)
             details = '\n'.join(lines)
         else:
@@ -1801,7 +1831,7 @@ def run_account(playwright, route, state, account, headless=True):
     try:
         play(launch_fresh_browser(), route, state, account, restart_browser=launch_fresh_browser)
         record = state.get('accounts', {}).get(account, {})
-        if record.get('status') in ('cooldown', 'blue_bonded'):
+        if record.get('status') in ('cooldown', 'blue_bonded', 'brown_bonded'):
             clear_retry_after_success(record)
             key = review_key(route.get('blue_mode'))
             if state.get(key, {}).get('account') == account:
@@ -1896,7 +1926,7 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
             finish_blue_round(state, STATE, notify, TREE_REPORT_TO, MAIL_RETRY_SECONDS, now)
             pending_accounts = blue_pending_accounts(state)
             if not state['blue_round']['accounts']:
-                print('All configured Blue Dragon bonds are confirmed and reported.', flush=True)
+                print('All configured accounts have a verified bond and have been reported.', flush=True)
                 return
         else:
             finish_verified_row(state, STATE, notify, TREE_REPORT_TO, MAIL_RETRY_SECONDS, now)

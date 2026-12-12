@@ -1,4 +1,4 @@
-"""Scene-specific choices for the two complete Blue Dragon recipes."""
+"""Scene-specific choices for the forest-center Blue and Brown routes."""
 import re
 from dataclasses import dataclass
 
@@ -8,7 +8,7 @@ from .threshing_guide import CHECKLIST_CHOICES, SCENES
 
 
 BLUE_START = 'enter_threshing'
-BLUE_TERMINALS = {'blue_result', 'orange_result'}
+BLUE_TERMINALS = {'blue_result', 'brown_result', 'orange_result'}
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ _REVIEW_CONTEXT_ALIASES = {
     'Intervene and help': ('Intervene and help the cadet',),
 }
 
-_RULES = {
+_SHARED_RULES = {
     BLUE_START: (_guide_choice('enter_threshing', 'Alone', aliases=CHECKLIST_CHOICES['company']['alone']),),
     'alone_direction': (_guide_choice('alone_direction', 'Towards forest center', next_stage='first_sighting', aliases=(
         'Head toward the center of the forest', 'Go toward the center of the forest',
@@ -102,6 +102,9 @@ _RULES = {
         'This is not your dragon, leave', 'It is not your dragon, leave', "This isn’t your dragon. Leave.",
     )),),
     'red_valley_departure': (_guide_choice('red_valley_departure', 'That was close'),),
+}
+
+_BLUE_RULES = {
     'meadow': (_MEADOW_BLUE, _MEADOW_ORANGE),
     'orange_dragon_bonding': (_guide_choice('orange_dragon_bonding', 'Absolutely sure Orange', aliases=(
         'Absolutely, Orange Dragon', 'Absolutely sure about the Orange Dragon',
@@ -125,6 +128,22 @@ _RULES = {
     'blue_dragon_mount': (_guide_choice('blue_dragon_mount', 'Move slowly forward', next_stage='blue_result',
                                       aliases=('Move forward slowly',)),),
 }
+
+_BROWN_RULES = {
+    'meadow': (_MEADOW_BROWN,),
+    'blue_dragon_bonding': (_guide_choice('blue_dragon_bonding', 'Change to Brown',
+                                         aliases=('Switch to the Brown dragon',)),),
+    'brown_dragon_bonding': (_guide_choice('brown_dragon_bonding', 'Run after the Brown',
+                                          aliases=('Run after the Brown dragon', 'Run after it')),),
+    'brown_dragon_confirmation': (_guide_choice('brown_dragon_confirmation', 'Your heart is sure.'),),
+    'brown_dragon_chase': (_guide_choice('brown_dragon_chase', 'Mount the Brown’s tail',
+                                        aliases=('Mount the Brown dragon’s tail', 'Mount its tail')),),
+    'brown_dragon_tail_mount': (_guide_choice('brown_dragon_tail_mount', 'Throw your weight',
+                                             aliases=('Throw your weight into it',)),),
+    'brown_dragon_tail_response': (_guide_choice('brown_dragon_tail_response', 'You’ll charm it',
+                                                next_stage='brown_result', aliases=('Charm it',)),),
+}
+_TARGET_RULES = {'blue': _BLUE_RULES, 'brown': _BROWN_RULES}
 
 
 # Compare complete directives so actions like “advance” and “halt advance”
@@ -150,6 +169,12 @@ _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
     'Straighten your spine': r'(?:stand up straight|stand tall|straighten (?:up|back|posture))',
     'Launch yourself right': r'(?:leap|jump|spring|dive|throw yourself) (?:to )?(?:right|right side)',
     'Move slowly forward': r'(?:take (?:careful|slow|cautious) step forward|(?:step|walk|move) forward (?:cautiously|slowly|carefully))',
+    'Run after the Brown': r'(?:chase|pursue|follow) (?:brown(?: dragon)?|it)',
+    'Change to Brown': r'(?:switch|change) (?:over )?to brown(?: dragon)?',
+    'Your heart is sure.': r"(?:you(?: are|'re) (?:sure|certain) (?:this|it) is dragon|heart knows this is dragon)",
+    'Mount the Brown’s tail': r"(?:climb|jump|leap) (?:on|onto) (?:brown(?: dragon)?'s|its) tail",
+    'Throw your weight': r'(?:throw|shift) (?:all of )?weight (?:into it|forward)',
+    'You’ll charm it': r"(?:you(?:'ll| will) )?win (?:it|brown(?: dragon)?) over",
     **{f'Approach the {color.title()}': rf'(?:walk|step|go|head|move) (?:to|toward) {color}(?: dragon)?'
        for color in ('brown', 'orange', 'blue')},
 }.items()}
@@ -163,7 +188,18 @@ _OPPOSITES = {
     'Launch yourself right': re.compile(r'\bleft\b'),
     'Is not your dragon, leave': re.compile(r"\b(?:(?:start|begin) bonding|(?:keep|continue) approaching|"
                                           r"(?:don't|do not|never) (?:leave|retreat|back away))\b"),
+    'Your heart is sure.': re.compile(r'\b(?:second thought|doubt|unsure|uncertain|turn back|leave)\b'),
+    'Mount the Brown’s tail': re.compile(r'\b(?:shout|wait|hesitate|back|head|neck|wing)\b'),
+    'Throw your weight': re.compile(r'\b(?:wait|hold still)\b'),
+    'You’ll charm it': re.compile(r'\b(?:death|die|fight|attack|retreat)\b'),
 }
+_BROWN_ACTION_EVIDENCE = {label: re.compile(pattern) for label, pattern in {
+    'Change to Brown': r'\b(?:switch|change|choose|pick)\b.*\bbrown\b',
+    'Your heart is sure.': r'\b(?:sure|certain|convinced)\b',
+    'Mount the Brown’s tail': r'\b(?:mount|climb|jump|leap)\b.*\btail\b',
+    'Throw your weight': r'\b(?:throw|shift|hurl|lean|fling)\b.*\b(?:weight|body)\b',
+    'You’ll charm it': r'\b(?:charm|win .* over|sweet-talk)\b',
+}.items()}
 _RED_DEPARTURE = re.compile(r'\b(?:leave|retreat|back away|walk away|slip away|get out|escape|withdraw)\b')
 _RED_REJECTION = re.compile(r"\b(?:is not|isn't|no way|wrong dragon|not meant|doesn't belong|does not belong)\b")
 _DRAGON_COLOR = re.compile(r'\b(?:blue|brown|orange|red|green|black|gold|silver|purple)\b')
@@ -189,23 +225,39 @@ def _guide_menu_matches(scene, labels):
     return all(len(match) == 1 for match in indices) and len({match[0] for match in indices}) == len(labels)
 
 
-def _fallback_scenes(stage):
+def _rules_for(stage, target):
+    rules = _TARGET_RULES.get(target)
+    return rules.get(stage, _SHARED_RULES.get(stage, ())) if rules is not None else ()
+
+
+def _fallback_scenes(stage, target):
+    rules = _rules_for(stage, target)
+    if not rules:
+        return ()
     if stage == 'first_sighting':
         return _FIRST_SIGHTINGS
     if stage in ('brown_after_sighting', 'red_after_sighting', 'brown_scream', 'red_scream'):
-        return (('scream', _RULES[stage][0]),)
-    return ((stage, _RULES[stage][0]),) if stage in SCENES and stage in _RULES else ()
+        return (('scream', rules[0]),)
+    return ((stage, rules[0]),) if stage in SCENES else ()
 
 
-def _fallback_menus(stage, labels):
+def _fallback_menus(stage, labels, target):
     if stage != 'meadow':
-        return [(scene, rule, SCENES[scene]['choices']) for scene, rule in _fallback_scenes(stage)]
+        return [(scene, rule, SCENES[scene]['choices']) for scene, rule in _fallback_scenes(stage, target)]
     color_mentions = [_DRAGON_COLOR.findall(normalized(label)) for label in labels]
     colors = {matches[0] for matches in color_mentions if len(matches) == 1}
     if len(colors) != len(labels) or len(colors) < 2 or not colors <= {'blue', 'brown', 'orange'}:
         return []
+    if target == 'brown':
+        if not {'brown', 'orange'} <= colors:
+            return []
+        rule = _MEADOW_BROWN
+    elif target == 'blue':
+        rule = _MEADOW_BLUE if 'blue' in colors else _MEADOW_ORANGE
+    else:
+        return []
     choices = [choice for choice in SCENES[stage]['choices'] if choice['label'].lower().split()[-1] in colors]
-    return [(stage, _MEADOW_BLUE if 'blue' in colors else _MEADOW_ORANGE, choices)]
+    return [(stage, rule, choices)]
 
 
 def _known_guide_choices(choices, labels, wording, rule):
@@ -239,7 +291,7 @@ def _meadow_choices_match(guide_labels, labels, mapping):
     return True
 
 
-def blue_guide_fallback(stage, labels, advisor=None):
+def blue_guide_fallback(stage, labels, advisor=None, *, target='blue'):
     """Match a complete scene or ask the advisor to finish a known scene's mapping."""
     labels = tuple(labels)
     wording = tuple(choice_wording(label) for label in labels)
@@ -248,46 +300,52 @@ def blue_guide_fallback(stage, labels, advisor=None):
 
     complete = []
     partial = []
-    for scene, rule, choices in _fallback_menus(stage, labels):
+    for scene, rule, choices in _fallback_menus(stage, labels, target):
         if len(choices) != len(labels):
             continue
         guide_labels = tuple(choice['label'] for choice in choices)
-        target = guide_labels.index(rule.label)
+        target_index = guide_labels.index(rule.label)
         known = _known_guide_choices(choices, labels, wording, rule)
         if not known:
             continue
         if len(known) == len(labels):
             mapping = tuple(known[index] for index in range(len(labels)))
             if scene != 'meadow' or _meadow_choices_match(guide_labels, labels, mapping):
-                index = mapping[target]
+                index = mapping[target_index]
                 complete.append(BlueChoice(labels[index], rule.next_stage, index))
         else:
-            partial.append((scene, rule, guide_labels, target, known))
+            partial.append((scene, rule, guide_labels, target_index, known))
 
     if complete:
         return (complete[0], 'guide') if len(complete) == 1 else (None, None)
     if advisor is None or len(partial) != 1:
         return None, None
 
-    scene, rule, guide_labels, target, known = partial[0]
+    scene, rule, guide_labels, target_index, known = partial[0]
     mapping = advisor(scene, guide_labels, labels)
     if (mapping is None or sorted(mapping) != list(range(len(labels)))
             or any(mapping[index] != visible for index, visible in known.items())
             or (scene == 'meadow' and not _meadow_choices_match(guide_labels, labels, mapping))):
         return None, 'openai'
-    index = mapping[target]
-    if target not in known:
+    index = mapping[target_index]
+    if target_index not in known:
         text = normalized(labels[index])
+        brown_action = _BROWN_ACTION_EVIDENCE.get(rule.label)
         if (_contradicts_action(rule.label, text) or (stage == 'red_valley_bonding'
-                and not (_RED_REJECTION.search(text) and _RED_DEPARTURE.search(text)))):
+                and not (_RED_REJECTION.search(text) and _RED_DEPARTURE.search(text)))
+                or (brown_action is not None and not brown_action.search(text))):
             return None, 'openai'
     return BlueChoice(labels[index], rule.next_stage, index), 'openai'
 
 
-def _meadow_candidates(labels):
+def _meadow_candidates(labels, target):
     blue = _matches(labels, _MEADOW_BLUE)
     brown = _matches(labels, _MEADOW_BROWN)
     orange = _matches(labels, _MEADOW_ORANGE)
+    if target == 'brown':
+        if len(labels) not in (2, 3) or len(brown) != 1 or len(orange) != 1:
+            return []
+        return brown if len(blue) == len(labels) - 2 else []
     if blue:
         if len(blue) > 1 or brown or orange:
             return blue
@@ -298,26 +356,29 @@ def _meadow_candidates(labels):
     return []
 
 
-def blue_expected(stage):
+def blue_expected(stage, *, target='blue'):
     """Return the guide labels the route accepts at this stage."""
-    return tuple(rule.label for rule in _RULES.get(stage, ()))
+    return tuple(rule.label for rule in _rules_for(stage, target))
 
 
-def blue_candidates(stage, labels):
+def blue_candidates(stage, labels, *, target='blue'):
     """Match visible choices against the expected stage and its menu evidence."""
+    rules = _rules_for(stage, target)
+    if not rules or shadow(labels):
+        return []
     if stage == 'first_sighting':
         return [match for scene, rule in _FIRST_SIGHTINGS if _guide_menu_matches(scene, labels)
                 for match in _matches(labels, rule)]
     if stage == 'meadow':
-        return _meadow_candidates(labels)
+        return _meadow_candidates(labels, target)
     if stage in ('brown_after_sighting', 'red_after_sighting'):
-        scream, walk = _RULES[stage]
+        scream, walk = rules
         candidates = _matches(labels, scream)
         return _matches(labels, walk) if len(labels) == 1 and not candidates else candidates
     if stage == 'blue_dragon_cadet' and not story_matches(labels, ('Intervene and help', 'Intervene and help the cadet')):
         # "Do nothing" also appears on the later spine menu, where it is fatal.
         return []
-    return [match for rule in _RULES.get(stage, ()) for match in _matches(labels, rule)]
+    return [match for rule in rules for match in _matches(labels, rule)]
 
 
 def _remaining_guide_choice(scene, rule, labels):
@@ -344,30 +405,28 @@ def _remaining_guide_choice(scene, rule, labels):
     return [BlueChoice(labels[index], rule.next_stage, index)]
 
 
-def blue_review_candidates(stage, labels):
+def blue_review_candidates(stage, labels, *, target='blue'):
     """Offer an unfamiliar choice for email approval only within a verified menu."""
     if shadow(labels):
         return []
-    candidates = blue_candidates(stage, labels)
+    candidates = blue_candidates(stage, labels, target=target)
     if candidates or stage == 'meadow':
         return candidates
-    if stage == 'first_sighting':
-        proven = [choice for scene, rule in _FIRST_SIGHTINGS for choice in _remaining_guide_choice(scene, rule, labels)]
-        return proven if len(proven) == 1 else []
-    if stage in ('brown_after_sighting', 'red_after_sighting', 'brown_scream', 'red_scream'):
-        return _remaining_guide_choice('scream', _RULES[stage][0], labels)
-    rules = _RULES.get(stage, ())
-    return _remaining_guide_choice(stage, rules[0], labels) if len(rules) == 1 else []
+    proven = [choice for scene, rule in _fallback_scenes(stage, target)
+              for choice in _remaining_guide_choice(scene, rule, labels)]
+    return proven if len(proven) == 1 else []
 
 
-def choose_blue(stage, labels):
-    candidates = blue_candidates(stage, labels)
+def choose_blue(stage, labels, *, target='blue'):
+    candidates = blue_candidates(stage, labels, target=target)
     if len(candidates) != 1:
-        raise StoryPositionError(f'Expected one Blue route option at {stage.replace("_", " ")}, found {len(candidates)}')
+        stage_name = stage.replace('_', ' ')
+        raise StoryPositionError(f'Expected one {target.title()} route option at {stage_name}, found {len(candidates)}')
     return candidates[0]
 
 
-def recognized_blue_menu(stage, labels):
+def recognized_blue_menu(stage, labels, *, target='blue'):
     """Require a complete guide menu before rechecking an unanswered review."""
     return ((stage in SCENES and not shadow(labels) and _guide_menu_matches(stage, labels)
-             and len(blue_candidates(stage, labels)) == 1) or blue_guide_fallback(stage, labels)[0] is not None)
+             and len(blue_candidates(stage, labels, target=target)) == 1)
+            or blue_guide_fallback(stage, labels, target=target)[0] is not None)
