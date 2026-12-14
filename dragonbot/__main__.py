@@ -50,6 +50,7 @@ BOND_RESULTS = {color: re.compile(
     re.IGNORECASE,
 ) for color, name in {'blue': '(?:navy )?blue', 'brown': 'brown'}.items()}
 BOND_STATUSES = {'blue_bond': 'blue_bonded', 'brown_bond': 'brown_bonded'}
+INTERRUPTED_RUN = 'Interrupted run; retry after checking the site'
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
             'SIGN_OUT_SELECTOR', 'MFA_ORIGINAL_SENDER', 'COOLDOWN_SELECTOR']
@@ -688,10 +689,17 @@ def confirm_login(page, allow_existing_session=False, progress=None):
 
 
 CONTINUE_NAME = re.compile(r'^Continue$', re.IGNORECASE)
+BURN_NOTICE = 'Brush off the burn, read up on the Guide to Dragonkind, and come back in a few hours.'
+
+
+def death_result(page):
+    # The Orange ending has its own retry notice. It may share a paragraph
+    # with the next sentence, and installed .env files only know the older text.
+    return page.locator(os.environ['DEATH_SELECTOR']).or_(page.get_by_text(BURN_NOTICE)).filter(visible=True)
 
 
 def wait_story_ready(page, allow_result=False, result_marker=None):
-    ready = story_controls(page).or_(page.locator(os.environ['DEATH_SELECTOR']))
+    ready = story_controls(page).or_(death_result(page))
     if allow_result:
         ready = ready.or_(page.get_by_role('link', name=CONTINUE_NAME))
     if os.environ.get('DEATH_NARRATIVE_SELECTOR'):
@@ -705,9 +713,10 @@ def finish_known_death_pages(page, *, orange_run=False):
     # Narrative pages are a route to confirmation, not themselves proof of death.
     narrative_selector = os.environ.get('DEATH_NARRATIVE_SELECTOR')
     narrative = page.locator(narrative_selector).filter(visible=True) if narrative_selector else None
-    terminal = visible(page, 'DEATH_SELECTOR')
+    terminal = death_result(page)
     for step in range(3):
         if terminal.count():
+            wait_rendered(page, terminal.first)
             return True
         if orange_run:
             orange_run = False
@@ -715,6 +724,7 @@ def finish_known_death_pages(page, *, orange_run=False):
                 page, 'orange_result',
                 'Though you acted on instinct, this dragon has found your decisions foolish and you have been incinerated.',
             ):
+                print('Advanced past the Orange incineration scene. Waiting for the final retry notice.', flush=True)
                 ready = terminal if narrative is None else terminal.or_(narrative)
                 ready.first.wait_for(state='visible')
                 continue
@@ -824,6 +834,12 @@ def account_ready_for_story(page, route, state, account, login_status):
     return True
 
 
+def verify_rotunda_link(page, result):
+    target = urlsplit(urljoin(page.url, result.get_attribute('href') or ''))
+    if target.scheme != 'https' or target.netloc != 'dragonkind.com' or target.path != '/rotunda':
+        raise StoryPositionError('Story result link must lead to Rotunda')
+
+
 def finish_story_result(page, route, state, account, result=None):
     """Reach Rotunda through the observed result before committing any credit."""
     record = state['accounts'][account]
@@ -834,9 +850,7 @@ def finish_story_result(page, route, state, account, result=None):
             and accepted_route_is_complete(attempt['route'], attempt['accepted'])):
         attempt['tree_ending_verified'] = True
     if result is not None:
-        target = urlsplit(urljoin(page.url, result.get_attribute('href') or ''))
-        if target.scheme != 'https' or target.netloc != 'dragonkind.com' or target.path != '/rotunda':
-            raise StoryPositionError('Story result link must lead to Rotunda')
+        verify_rotunda_link(page, result)
         click_transition(page, result)
         if attempt and attempt.get('tree_ending_verified'):
             attempt['ending_transition_confirmed'] = True
@@ -903,7 +917,7 @@ def follow_checklist(page, route, state, account, rechecking_open_menu=False):
     key = review_key(route.get('blue_mode'))
     for _ in range(70):
         wait_story_ready(page, allow_result=True)
-        death_visible = visible(page, 'DEATH_SELECTOR').count()
+        death_visible = death_result(page).count()
         if rechecking_open_menu and death_visible:
             raise StoryPositionError('The open story no longer shows the menu sent for review')
         if replay and not attempt and death_visible:
@@ -912,7 +926,7 @@ def follow_checklist(page, route, state, account, rechecking_open_menu=False):
                 not rechecking_open_menu and (index is None or index < len(stages(plan)))
                 and finish_known_death_pages(page))):
             record['death_screen_seen'] = True
-            wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
+            wait_rendered(page, death_result(page).first)
             finish_story_result(page, route, state, account)
             return
         result = page.get_by_role('link', name=CONTINUE_NAME).filter(visible=True)
@@ -1243,7 +1257,7 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
         wait_story_ready(page, allow_result=True, result_marker=bond_marker)
         rows = story_control_snapshot(page)
         if (rows and not any(row['painted'] for row in rows) and not bond_marker.is_visible()
-                and not visible(page, 'DEATH_SELECTOR').count()):
+                and not death_result(page).count()):
             # A menu can have layout before its first label is painted.
             page.wait_for_function("""(onward) => {
                 const painted = """ + PAINTED_ELEMENT_JS + """;
@@ -1435,11 +1449,21 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
 
 def logout_after_death(page, on_cooldown=None):
     # This function must never use the ordinary Continue button as proof of death.
-    if not visible(page, 'DEATH_SELECTOR').count():
+    if not death_result(page).count():
         raise RuntimeError('Logout sequence requires a confirmed death screen')
-    for name in ('DEATH_CONTINUE_SELECTOR', 'ROTUNDA_SELECTOR'):
-        if os.environ.get(name):
-            click_transition(page, visible(page, name))
+    burn = page.get_by_text(BURN_NOTICE).filter(visible=True)
+    if burn.count():
+        print('Confirmed the “Brush off the burn” result. Following Continue to Rotunda.', flush=True)
+        # Ignore the hidden page-next button and the header's Rotunda shortcut.
+        onward = page.get_by_role('link', name=CONTINUE_NAME).filter(visible=True)
+        onward.first.wait_for(state='visible')
+        if onward.count() != 1:
+            raise StoryPositionError('Expected one Continue link on the Orange death screen')
+        click_transition(page, onward, before_click=lambda: verify_rotunda_link(page, onward))
+    else:
+        for name in ('DEATH_CONTINUE_SELECTOR', 'ROTUNDA_SELECTOR'):
+            if os.environ.get(name):
+                click_transition(page, visible(page, name))
     if os.environ.get('COOLDOWN_SELECTOR'):
         wait_rendered(page, page.locator(os.environ['COOLDOWN_SELECTOR']).filter(visible=True).first)
     if on_cooldown is not None:
@@ -1635,10 +1659,13 @@ def release_closed_orange_review(state):
     review = state['blue_review']
     account = review['account']
     record = state['accounts'][account]
-    if (review.get('reason') != 'Failure while following the story route (TargetClosedError)'
+    # A restart while waiting for the retry notice also closes the active page.
+    interrupted = review.get('reason') == INTERRUPTED_RUN
+    closed = (review.get('reason') == 'Failure while following the story route (TargetClosedError)'
+              and (record.get('story_diagnostic') or {}).get('available') is False)
+    if (not (closed or interrupted)
             or review.get('answer') is not None or state.get('global_pause') or protected_pause(record)
             or record.get('status') != 'retry_wait' or 'retry_at' not in record
-            or (record.get('story_diagnostic') or {}).get('available') is not False
             or not matches_orange_result_review(state, review, record)
             or record['blue_attempt'].get('orange_session_retried')):
         return False
@@ -1646,7 +1673,8 @@ def release_closed_orange_review(state):
     state.pop('blue_review')
     save_state(STATE, state)
     deadline = datetime.fromtimestamp(account_deadline(record)).astimezone().isoformat()
-    print(f'Lost the Orange result page for {account} (TargetClosedError). '
+    cause = 'interrupted run' if interrupted else 'TargetClosedError'
+    print(f'Lost the Orange result page for {account} ({cause}). '
           f'Fresh login scheduled for {deadline}. Other accounts can continue.', flush=True)
     return True
 
@@ -2105,7 +2133,7 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
             if state.get(key, {}).get('account') == account:
                 record['status'] = 'retry_wait'
             else:
-                handle_account_failure(state, account, 'Interrupted run; retry after checking the site',
+                handle_account_failure(state, account, INTERRUPTED_RUN,
                                        configured_accounts=active_accounts, blue_mode=blue_mode)
         elif record.get('status') == 'paused' and retryable_failure(record):
             handle_account_failure(state, account, record['reason'], configured_accounts=active_accounts, blue_mode=blue_mode)

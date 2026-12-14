@@ -77,6 +77,30 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(state['blue_review']['account'], account)
         self.assertIn('pending', attempt)
 
+    def test_restart_while_waiting_for_orange_death_keeps_the_normal_retry(self):
+        account = BLUE_ACCOUNTS[2]
+        state = {'accounts': {account: {'status': 'active'}}, 'global_pause': False}
+        begin_blue_round(state, [account])
+        state['accounts'][account]['blue_attempt'] = {
+            'id': 'saved', 'round_id': state['blue_round']['id'], 'stage': 'orange_result',
+            'accepted': [{'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            path.write_text(json.dumps(state))
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.configuration', return_value={'accounts': [account], 'blue_mode': True}), \
+                 patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None), \
+                 patch('dragonbot.__main__.notify') as notify:
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+            saved = load_state(path)
+        notify.assert_not_called()
+        self.assertNotIn('blue_review', saved)
+        self.assertEqual(saved['accounts'][account]['retry_at'], 1300)
+        self.assertEqual(saved['blue_round']['results'], {})
+
     def test_saved_red_first_sighting_retries_with_live_guide_wording(self):
         account = BLUE_ACCOUNTS[0]
         state = {'accounts': {}, 'global_pause': False}

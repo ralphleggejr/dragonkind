@@ -19,6 +19,8 @@ from dragonbot.core import StoryPositionError
 
 ACCOUNT = 'reader@example.test'
 ROUTE = {'blue_mode': True, 'accounts': [ACCOUNT], 'cooldown_seconds': 14400}
+BURN_NOTICE = 'Brush off the burn, read up on the Guide to Dragonkind, and come back in a few hours.'
+BURN_FOLLOWUP = 'Your dragon still waits for you in the Threshing Valley.'
 BLUE_SUCCESS = 'You bonded with a Blue dragon.'
 BROWN_SUCCESS = 'You bonded with a Brown dragon.'
 PROLOGUE = ('Continue', 'Entering this valley assures one of two fates.')
@@ -172,6 +174,10 @@ def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_na
         }
         function draw() {
             if (scene === menus.length) {
+                if (result && result.html) {
+                    document.body.innerHTML = result.html;
+                    return;
+                }
                 document.body.innerHTML = result === 'Incinerated'
                     ? '<span id="terminal-death">Incinerated</span>'
                     : '<h1></h1>';
@@ -475,6 +481,48 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(state["blue_round"]["results"][ACCOUNT]["outcome"], "orange_death")
         self.assertEqual(requests[-2:], ["/rotunda", "/"])
+
+    def test_orange_burn_result_with_split_spans_goes_directly_to_cooldown(self):
+        result = {'html': f'<p><span>{BURN_NOTICE}</span> <span>{BURN_FOLLOWUP}</span></p>'
+                          '<button data-page-next style="visibility:hidden">Continue</button>'
+                          '<button data-page-back onclick="wrongControl()">BACK</button>'
+                          '<a href="/rotunda">CONTINUE</a>'
+                          '<a href="/rotunda" onclick="wrongControl()">ROTUNDA</a>'}
+        state, selected, requests, error = self.exercise(
+            ORANGE_CHOICES[-2:-1], result, state=self.saved_blue_story('orange_dragon_approach'))
+        self.assertIsNone(error)
+        self.assertEqual(selected, ['Run. This was a mistake'])
+        self.assertEqual(requests, ['/archway', '/play', '/rotunda', '/'])
+        self.assertEqual(state['accounts'][ACCOUNT]['status'], 'cooldown')
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'orange_death')
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['evidence']['source'], 'site_countdown')
+
+    def test_orange_burn_result_after_incineration_uses_visible_continue(self):
+        result = {'html': f'<p>   {BURN_NOTICE}   {BURN_FOLLOWUP}</p>'
+                          '<button data-page-next style="visibility:hidden">Continue</button>'
+                          '<a class="onward" href="/rotunda">CONTINUE</a>'}
+        state, _, requests, error = self.exercise(
+            ORANGE_CHOICES[-2:], result, state=self.saved_blue_story('orange_dragon_approach'))
+        self.assertIsNone(error)
+        self.assertEqual(requests[-2:], ['/rotunda', '/'])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'orange_death')
+
+    def test_hidden_burn_notice_and_visible_followup_are_not_a_result(self):
+        result = {'html': f'<span hidden>{BURN_NOTICE}</span><p>{BURN_FOLLOWUP}</p>'
+                          '<a href="/rotunda">CONTINUE</a>'}
+        state, _, requests, error = self.exercise(
+            ORANGE_CHOICES[-2:-1], result, state=self.saved_blue_story('orange_dragon_approach'))
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertNotIn('/rotunda', requests)
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
+
+    def test_burn_notice_does_not_authorize_an_unrelated_continue_link(self):
+        result = {'html': f'<p>{BURN_NOTICE}</p><a href="/other">CONTINUE</a>'}
+        state, _, requests, error = self.exercise(
+            ORANGE_CHOICES[-2:-1], result, state=self.saved_blue_story('orange_dragon_approach'))
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertNotIn('/other', requests)
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
 
     def test_closed_orange_page_gets_one_normal_retry_before_email_review(self):
         state = self.saved_blue_story('orange_result', [
