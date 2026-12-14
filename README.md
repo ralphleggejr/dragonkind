@@ -54,19 +54,7 @@ Run this between attempts, when Chromium is closed:
 cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh stop && git pull --ff-only origin main && bash scripts/service-mac.sh start && bash scripts/service-mac.sh status
 ```
 
-The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Docker remains available for Windows.
-
-### Update the Mac runner by email
-
-After applying this release and restarting the Mac runner once, set `UPDATE_MAIL_PASSWORD` in your local `.env` to a Gmail app password for `rjl9.code@gmail.com`. Keep the existing `MAIL_USER` and its password for Dragonkind login codes and story reports. Install the separate update helper in the same Mac checkout.
-
-```bash
-cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh install-email-updates
-```
-
-Open the latest `[Dragonkind update …]` email in `rjl9.code@gmail.com` and use **Reply** on that message. Put `UPDATE` alone on the first line. The helper verifies the exact reply in the authenticated Gmail Sent folder and accepts each update email once. It waits for the runner to close any open game browser. If the runner is waiting on a story review, it saves that review for the restart. The helper then pulls `origin main` with `--ff-only` and runs the Mac service’s stop, start, and status commands. The result email includes the current build and service status, and you can reply to it to request another update.
-
-The Mac must be awake and logged into your macOS account. The helper runs independently of the story service. Its log is `data/mac-email-update.log`.
+The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Restarting the service also removes the former email update LaunchAgent if it was installed. Login codes, reports, and review replies use the existing mail configuration. Docker remains available for Windows.
 
 ### Blue Dragon mode
 

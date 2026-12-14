@@ -30,10 +30,9 @@ def sent_mailbox(client):
 
 
 class InboxConnection:
-    def __init__(self, *, sent=False, credentials=None):
+    def __init__(self, *, sent=False):
         self.sent = sent
-        self.credentials = credentials
-        self.client = self.connect(sent=sent, credentials=credentials)
+        self.client = self.connect(sent=sent)
         try:
             self.uid_validity = self.validity(self.client)
         except Exception:
@@ -48,14 +47,14 @@ class InboxConnection:
             pass
 
     @classmethod
-    def connect(cls, *, sent=False, credentials=None):
+    def connect(cls, *, sent=False):
         client = imaplib.IMAP4_SSL(
-            'imap.gmail.com' if credentials else os.environ.get('IMAP_HOST', 'imap.gmail.com'),
+            os.environ.get('IMAP_HOST', 'imap.gmail.com'),
             ssl_context=ssl.create_default_context() if sent else None,
             timeout=30,
         )
         try:
-            client.login(*(credentials or (os.environ['MAIL_USER'], os.environ['MAIL_PASSWORD'])))
+            client.login(os.environ['MAIL_USER'], os.environ['MAIL_PASSWORD'])
             mailbox = sent_mailbox(client) if sent else 'INBOX'
             status, _ = client.select(mailbox, readonly=True)
             if status != 'OK':
@@ -73,7 +72,7 @@ class InboxConnection:
 
     def reconnect(self):
         self.discard(self.client)
-        replacement = self.connect(sent=self.sent, credentials=self.credentials)
+        replacement = self.connect(sent=self.sent)
         try:
             valid = self.uid_validity is not None and self.validity(replacement) == self.uid_validity
         except Exception:
@@ -97,8 +96,8 @@ class InboxConnection:
             self.discard(self.client)
 
 
-def inbox(*, sent=False, credentials=None):
-    return InboxConnection(sent=sent, credentials=credentials)
+def inbox(*, sent=False):
+    return InboxConnection(sent=sent)
 
 
 def highwater(client):
@@ -142,10 +141,9 @@ def wait_code(client, after, account):
     raise RuntimeError('Timed out waiting for a matching forwarded verification email')
 
 
-def notify(subject, body, recipient=None, attachments=None, attachment_root=None, message_id=None, *, credentials=None):
-    sender, password = credentials or (os.environ['MAIL_USER'], os.environ['MAIL_PASSWORD'])
+def notify(subject, body, recipient=None, attachments=None, attachment_root=None, message_id=None):
     message = EmailMessage()
-    message['From'] = sender
+    message['From'] = os.environ['MAIL_USER']
     message['To'] = recipient or os.environ.get('NOTIFY_TO', 'rljr.code@gmail.com')
     message['Subject'] = subject
     if message_id is not None:
@@ -159,8 +157,7 @@ def notify(subject, body, recipient=None, attachments=None, attachment_root=None
         if total > MAX_TOTAL_BYTES:
             raise ScreenshotEvidenceError('Checkpoint images exceed the total email attachment size limit')
         message.add_attachment(data, maintype='image', subtype='png', filename=attachment['name'])
-    host = 'smtp.gmail.com' if credentials else os.environ.get('SMTP_HOST', 'smtp.gmail.com')
-    with smtplib.SMTP(host, 587, timeout=30) as server:
+    with smtplib.SMTP(os.environ.get('SMTP_HOST', 'smtp.gmail.com'), 587, timeout=30) as server:
         server.starttls(context=ssl.create_default_context())
-        server.login(sender, password)
+        server.login(os.environ['MAIL_USER'], os.environ['MAIL_PASSWORD'])
         server.send_message(message)

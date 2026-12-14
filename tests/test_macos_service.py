@@ -7,8 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dragonbot.macos_service import LABEL, manage, service_definition, validate_location
-from dragonbot.macos_updates import LABEL as UPDATE_LABEL
+from dragonbot.macos_service import LABEL, LEGACY_UPDATE_LABEL, manage, service_definition, validate_location
 
 
 class MacService(unittest.TestCase):
@@ -58,29 +57,30 @@ class MacService(unittest.TestCase):
         self.assertIn('state = running', output.getvalue())
         self.assertNotIn('PRIVATE', output.getvalue())
 
-    def test_email_helper_installs_as_an_independent_gui_agent(self):
+    def test_start_retires_the_legacy_email_helper_and_starts_the_main_service(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             project = home / 'Projects/dragonkind-git'
             agents = home / 'Library/LaunchAgents'
             agents.mkdir(parents=True)
-            (agents / f'{LABEL}.plist').write_bytes(plistlib.dumps(service_definition(project)))
-            (project / '.venv/bin').mkdir(parents=True)
-            (project / '.venv/bin/python').touch()
-            (project / '.env').write_text('UPDATE_MAIL_PASSWORD=PRIVATE_EMAIL_PASSWORD')
+            main_plist = agents / f'{LABEL}.plist'
+            main_definition = plistlib.dumps(service_definition(project))
+            main_plist.write_bytes(main_definition)
+            legacy_plist = agents / f'{LEGACY_UPDATE_LABEL}.plist'
+            legacy_plist.write_bytes(plistlib.dumps({'Label': LEGACY_UPDATE_LABEL}))
+            legacy_target = f'gui/501/{LEGACY_UPDATE_LABEL}'
+            main_target = f'gui/501/{LABEL}'
             with patch('dragonbot.macos_service.platform.system', return_value='Darwin'), \
                  patch('dragonbot.macos_service.Path.home', return_value=home), \
                  patch('dragonbot.macos_service.os.getuid', return_value=501), \
-                 patch('dragonbot.macos_service.launchctl', return_value=subprocess.CompletedProcess([], 1)) as control, \
-                 redirect_stdout(io.StringIO()) as output:
-                manage('install-email-updates', project)
-            helper = agents / f'{UPDATE_LABEL}.plist'
-            definition = plistlib.loads(helper.read_bytes())
-            self.assertEqual(definition['Label'], UPDATE_LABEL)
-            self.assertEqual(definition['StartInterval'], 60)
-            self.assertEqual(definition['ProgramArguments'][-2:], ['-m', 'dragonbot.macos_updates'])
-            self.assertIn(('bootstrap', 'gui/501', str(helper)), [call.args for call in control.call_args_list])
-            self.assertNotIn('PRIVATE_EMAIL_PASSWORD', helper.read_text() + output.getvalue())
+                 patch('dragonbot.macos_service.launchctl', return_value=subprocess.CompletedProcess([], 0)) as control, \
+                 redirect_stdout(io.StringIO()):
+                manage('start', project)
+            self.assertFalse(legacy_plist.exists())
+            self.assertEqual(main_plist.read_bytes(), main_definition)
+            calls = [call.args for call in control.call_args_list]
+            self.assertEqual(calls, [('print', legacy_target), ('bootout', legacy_target),
+                                     ('enable', main_target), ('print', main_target), ('kickstart', main_target)])
 
 
 if __name__ == '__main__':
