@@ -80,7 +80,7 @@ Bonding outcomes are saved separately from the 20-row checklist. The runner reco
 
 The runner checks unfamiliar wording against the machine-readable PDF guide in `dragonbot/threshing_options.json`. It can choose a paraphrase when the full visible menu maps uniquely to the expected scene. To let it ask OpenAI about wording it still cannot match, set `OPENAI_API_KEY` in your local `.env` and restart. It sends only the scene ID and the guide and live choice labels. The response must match the known choices and preserve the action defined by the guide. `DRAGONBOT_OPENAI_MODEL` optionally overrides the default `gpt-4.1-mini`.
 
-The round checklist email lists choices made with the wording fallback and any unresolved OpenAI lookups. Ambiguous menus, unavailable advice, and requests OpenAI cannot resolve use the existing email review and one-hour retry. Shadow options still pause the account for manual review.
+The round checklist email lists choices made with the wording fallback and any unresolved OpenAI lookups. Ambiguous menus and unresolved advice open a review email with a one-hour retry. If a retry reaches the same unresolved scene and menu, reply to the original email. The runner keeps that review open across retries. Shadow options pause the account for manual review.
 
 To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
 

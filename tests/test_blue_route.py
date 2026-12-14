@@ -188,6 +188,45 @@ class BlueRouteTests(unittest.TestCase):
         self.assertEqual(choose_blue('fork_in_the_forest', ['Continue toward the center of the valley']).next_stage,
                          'red_valley_bonding')
 
+    def test_live_red_sighting_recognizes_the_saved_menu_and_only_selects_respect(self):
+        stage = 'first_sighting'
+        respect = 'LOWER YOUR EYES IN RESPECT'
+        menu = ['SHOW YOUR BRAVERY BY MEETING ITS GAZE', respect, 'HIDE BEHIND A TREE']
+        for target in ('blue', 'brown'):
+            for labels in (menu, menu[1:] + menu[:1]):
+                with self.subTest(target=target, labels=labels):
+                    choice = BlueChoice(respect, 'red_after_sighting', labels.index(respect))
+                    self.assertEqual(choose_blue(stage, labels, target=target), choice)
+                    self.assertEqual(blue_review_candidates(stage, labels, target=target), [choice])
+                    self.assertTrue(recognized_blue_menu(stage, labels, target=target))
+                    scream = ['Ignore the scream', 'Investigate the scream']
+                    self.assertEqual(choose_blue(choice.next_stage, scream, target=target).next_stage, 'bully')
+                    walk = choose_blue(choice.next_stage, ['Head deeper into the forest'], target=target)
+                    self.assertEqual(choose_blue(walk.next_stage, scream, target=target).next_stage, 'bully')
+
+    def test_sighting_decoy_paraphrases_require_a_complete_unique_guide_menu(self):
+        for labels, next_stage in (
+            (['Show your courage by meeting its gaze', 'Lower your eyes in respect',
+              'Take cover behind the closest tree'], 'red_after_sighting'),
+            (['Look down and turn to face it', 'Lower your eyes and hold still',
+              'Flee and hope the dragon didn’t notice you'], 'brown_after_sighting'),
+        ):
+            with self.subTest(labels=labels):
+                self.assertEqual(blue_guide_fallback('first_sighting', labels, self.fail),
+                                 (BlueChoice(labels[1], next_stage, 1), 'guide'))
+                self.assertTrue(recognized_blue_menu('first_sighting', labels))
+
+        gaze = 'Show your bravery by meeting its gaze'
+        respect = 'Lower your eyes in respect'
+        tree = 'Hide behind a tree'
+        for labels in ([gaze, respect, 'Hide behind a boulder'], [gaze, tree, 'Lower your eyes in respect and retreat'],
+                       [tree, respect, 'Duck behind a tree'], [gaze, respect],
+                       [gaze, respect, tree, 'Follow the shadow']):
+            with self.subTest(labels=labels):
+                self.assertEqual(blue_guide_fallback('first_sighting', labels), (None, None))
+                self.assertFalse(recognized_blue_menu('first_sighting', labels))
+                self.assertEqual(blue_review_candidates('first_sighting', labels), [])
+
     def test_rejects_incomplete_or_unrelated_sightings_and_wrong_route_choices(self):
         for stage, labels in (
             ('first_sighting', ['Lower eyes in respect']),

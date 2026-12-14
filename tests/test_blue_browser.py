@@ -30,6 +30,10 @@ ENTRY_CHOICES = [
     ('Head toward the center of the forest', ['Head west toward the scent', 'Head east toward the roar',
                                              'Head toward the center of the forest']),
 ]
+ACCEPTED_ALONE_CENTER = [
+    {'stage': 'enter_threshing', 'label': 'ENTER THE VALLEY ALONE'},
+    {'stage': 'alone_direction', 'label': 'HEAD TOWARD THE CENTER OF THE FOREST'},
+]
 BROWN_SIGHTING = (
     'Lower your eyes and hold still',
     ['Lower your eyes and turn to face it', 'Lower your eyes and hold still', 'Run and hope it didn’t see you'],
@@ -58,6 +62,9 @@ RED_RECIPE = [
     ('Walk farther into the forest', ['Walk toward the west', 'Walk farther into the forest',
                                       'Walk toward the east']),
 ]
+LIVE_RED_SIGHTING = ('LOWER YOUR EYES IN RESPECT', [
+    'SHOW YOUR BRAVERY BY MEETING ITS GAZE', 'LOWER YOUR EYES IN RESPECT', 'HIDE BEHIND A TREE',
+])
 BLUE_RECIPE_AFTER_BROWN = [
     BROWN_SIGHTING,
     DEEPER_INTO_FOREST,
@@ -78,17 +85,19 @@ BLUE_RECIPE_AFTER_BROWN = [
     ('Walk farther into the forest', ['Walk toward the west', 'Walk farther into the forest',
                                       'Walk toward the east']),
 ]
+RED_VALLEY_REFUSAL = ('THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE', [
+    'THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE',
+    'THIS IS YOUR DRAGON AND IT’S TIME TO START BONDING',
+])
+RED_VALLEY_DEPARTURE = ('Continue', 'Wow. Take a big breath, because that… was close.')
 VALLEY_CHOICES = [
     ('Continue', ['Continue']),
     ('Continue toward the center of the valley', ['Find the tallest tree and climb for a better view',
                                                   'Continue toward the center of the valley']),
-    ('THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE', [
-        'THERE’S NO WAY THIS IS YOUR DRAGON AND YOU NEED TO GET OUT OF HERE',
-        'THIS IS YOUR DRAGON AND IT’S TIME TO START BONDING',
-    ]),
+    RED_VALLEY_REFUSAL,
     ('That was close', ['That was close']),
 ]
-SCREENSHOT_VALLEY_CHOICES = [*VALLEY_CHOICES[:-1], ('Continue', 'Wow. Take a big breath, because that… was close.')]
+SCREENSHOT_VALLEY_CHOICES = [*VALLEY_CHOICES[:-1], RED_VALLEY_DEPARTURE]
 BLUE_CHOICES = [
     ('Absolutely, Blue Dragon', ['Change to Brown', 'Absolutely, Blue Dragon', 'Change to Orange']),
     ('Hold glare and advance', ['Lower gaze, advance', 'Hold glare and advance', 'Lower gaze, halt advance']),
@@ -125,7 +134,8 @@ SETTINGS = {
 }
 
 
-def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_narrative_choices=False):
+def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_narrative_choices=False,
+                  adjacent_choices=()):
     return '''<html><head><style>
         label {display: block; margin: 0.5em 0}
         form:not(:has(:checked)) + button[data-choices-submit] {display: none}
@@ -133,12 +143,13 @@ def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_na
         const menus = __MENUS__, meadow = __MEADOW__, lateOption = __LATE_OPTION__;
         const hiddenFirst = __HIDDEN_FIRST__;
         const retainNarrativeChoices = __RETAIN_CHOICES__;
+        const adjacentChoices = __ADJACENT_CHOICES__;
         const result = __RESULT__;
         let scene = 0;
         function next() { scene++; draw(); }
         function wrongControl() { window.captureChoice('Unexpected inactive control'); }
-        function addChoice(form, text) {
-            const id = 'choice-' + form.children.length;
+        function addChoice(form, text, idPrefix = 'choice-') {
+            const id = idPrefix + form.children.length;
             const input = document.createElement('input');
             const label = document.createElement('label');
             input.type = 'radio'; input.name = 'choice'; input.id = id; input.hidden = true;
@@ -188,6 +199,11 @@ def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_na
                 '<button type="submit" form="choices" data-choices-submit>Next Scene</button>';
             const form = document.getElementById('choices');
             for (const text of menu) addChoice(form, text);
+            if (scene === 0 && adjacentChoices.length) {
+                const adjacentForm = document.createElement('form');
+                for (const text of adjacentChoices) addChoice(adjacentForm, text, 'choice-adjacent-');
+                document.body.append(adjacentForm);
+            }
             if (hiddenFirst && scene === 0) {
                 form.style.opacity = '0';
                 setTimeout(() => { form.style.opacity = '1'; }, 250);
@@ -208,6 +224,7 @@ def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_na
             '__MEADOW__', str(meadow)).replace('__LATE_OPTION__', json.dumps(late_option)).replace(
             '__HIDDEN_FIRST__', json.dumps(hidden_first)).replace(
             '__RETAIN_CHOICES__', json.dumps(retain_narrative_choices)).replace(
+            '__ADJACENT_CHOICES__', json.dumps(adjacent_choices)).replace(
             '__RESULT__', json.dumps(result))
 
 
@@ -227,7 +244,7 @@ class BlueBrowserFlow(unittest.TestCase):
         self.addCleanup(environment.stop)
 
     def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False, state=None,
-                 rechecking_open_menu=False, retain_narrative_choices=False):
+                 rechecking_open_menu=False, retain_narrative_choices=False, adjacent_choices=()):
         if state is None:
             state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
             begin_blue_round(state, [ACCOUNT])
@@ -245,7 +262,7 @@ class BlueBrowserFlow(unittest.TestCase):
                 body = f'<button type="submit" onclick="location.href=\'/play\'">{entry}</button>'
             elif path == '/play':
                 body = story_fixture([menu for _, menu in steps], meadow, late_option, result, hidden_first,
-                                     retain_narrative_choices=retain_narrative_choices)
+                                     retain_narrative_choices=retain_narrative_choices, adjacent_choices=adjacent_choices)
             elif path == '/rotunda':
                 body = ('<section class="cooldown"><p id="cooldown-label">You can brave Threshing again in</p>'
                         f'<time data-countdown datetime="{deadline}">4 hours</time></section>'
@@ -281,17 +298,28 @@ class BlueBrowserFlow(unittest.TestCase):
         }
         return state
 
-    def test_red_sighting_uses_complete_blue_bonding_route(self):
-        prefix = ENTRY_CHOICES + RED_RECIPE + VALLEY_CHOICES
-        steps = prefix + [('Approach the Blue', ['Approach the Orange', 'Approach the Blue', 'Approach the Brown'])]
+    def test_live_red_sighting_uses_complete_blue_bonding_route(self):
+        prefix = [PROLOGUE, *ENTRY_CHOICES, LIVE_RED_SIGHTING, *RED_RECIPE[1:], *SCREENSHOT_VALLEY_CHOICES]
+        blue = 'Approach the Blue Dragon'
+        steps = prefix + [(blue, ['Approach the Orange Dragon', blue, 'Approach the Brown Dragon'])]
         steps += BLUE_CHOICES
-        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix))
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=len(prefix),
+                                                  retain_narrative_choices=True)
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
         result = state['blue_round']['results'][ACCOUNT]
         self.assertEqual(result['outcome'], 'blue_bond')
         self.assertIn('Blue dragon', result['evidence']['bond_text'])
         self.assertEqual(state['accounts'][ACCOUNT].get('checklist_completed', {}), {})
+
+    def test_adjacent_painted_form_does_not_change_the_active_red_sighting_choices(self):
+        state = self.saved_blue_story('first_sighting', ACCEPTED_ALONE_CENTER)
+        steps = [LIVE_RED_SIGHTING, RED_RECIPE[1]]
+        state, selected, _, error = self.exercise(steps, 'Incinerated', state=state,
+                                                  adjacent_choices=['Wait here', 'Search the brush'])
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'died')
 
     def brown_goal_state(self, saved_stage=None):
         peers = ['blue-one@example.test', 'blue-two@example.test']
@@ -443,6 +471,32 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
         self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
+    def test_saved_first_sighting_review_resumes_at_the_verified_red_valley(self):
+        state = self.saved_blue_story('first_sighting', ACCEPTED_ALONE_CENTER)
+        state['blue_review'] = {
+            'account': ACCOUNT, 'blue_round_id': state['blue_round']['id'], 'attempt_id': 'saved-attempt',
+            'stage': 'first_sighting', 'target': 'blue', 'expected': ['Lower eyes and hold still', 'Lower eyes in respect'],
+            'options': LIVE_RED_SIGHTING[1], 'allowed': [], 'answer': 'timeout_retry',
+        }
+        blue = 'Approach the Blue Dragon'
+        steps = [RED_VALLEY_REFUSAL, RED_VALLEY_DEPARTURE,
+                 (blue, ['Approach the Brown Dragon', blue, 'Approach the Orange Dragon']), *BLUE_CHOICES]
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, meadow=2, state=state, rechecking_open_menu=True,
+                                                  retain_narrative_choices=True)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
+        self.assertNotIn('blue_review', state)
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['outcome'], 'blue_bond')
+        self.assertEqual(result['attempt_id'], 'saved-attempt')
+
+    def test_first_sighting_without_verified_center_entry_does_not_accept_red_valley(self):
+        state = self.saved_blue_story('first_sighting', ACCEPTED_ALONE_CENTER[:1])
+        state, selected, _, error = self.exercise([RED_VALLEY_REFUSAL], BLUE_SUCCESS, state=state)
+        self.assertIsInstance(error, StoryPositionError)
+        self.assertEqual(selected, [])
+        self.assertNotIn(ACCOUNT, state['blue_round']['results'])
 
     def test_saved_red_departure_review_resumes_at_the_verified_meadow(self):
         state = self.saved_blue_story('red_valley_departure', [

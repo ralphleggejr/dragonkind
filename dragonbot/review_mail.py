@@ -12,6 +12,10 @@ TOKEN_PATTERN = re.compile(r'[0-9a-f]{24,128}')
 CHOICE_PATTERN = re.compile(r'CHOOSE[ \t]+([1-9][0-9]*)', re.ASCII | re.IGNORECASE)
 
 
+class ReviewMailboxChanged(RuntimeError):
+    """Saved reply UIDs no longer identify messages in the Sent mailbox."""
+
+
 def review_message_id(token, number):
     return f'<dragonkind-review-{token}-{number}@dragonkind.local>'
 
@@ -57,18 +61,31 @@ def _reply_command(raw, token, sender, option_count, notice_count):
     return choice if choice <= option_count else None
 
 
-def read_review_reply(token, sender, option_count, notice_count):
+def read_review_reply(token, sender, option_count, notice_count, *, after=None, with_cursor=False):
     """Read the newest valid self-addressed command from the authenticated Sent folder."""
     if not TOKEN_PATTERN.fullmatch(token):
         raise ValueError('Invalid review token')
     if sender.casefold() != os.environ['MAIL_USER'].casefold():
         raise ValueError('Review replies must use the authenticated mail account')
     with inbox(sent=True) as client:
-        status, matches = client.uid('search', None, 'SUBJECT', f'"{token}"')
+        boundary = 0
+        validity = None
+        if with_cursor or after is not None:
+            validity = client.uid_validity
+            if isinstance(validity, bytes):
+                validity = validity.decode('ascii')
+            if not isinstance(validity, str) or not re.fullmatch(r'[0-9]+', validity):
+                raise RuntimeError('Could not verify the review mailbox UID validity')
+            if after is not None:
+                if after['uid_validity'] != validity:
+                    raise ReviewMailboxChanged('The review mailbox UID validity changed')
+                boundary = after['uid']
+        criteria = ('UID', f'{boundary + 1}:*') if boundary else ()
+        status, matches = client.uid('search', None, *criteria, 'SUBJECT', f'"{token}"')
         if status != 'OK':
             raise RuntimeError('Review inbox search failed')
         uids = sorted((matches[0] or b'').split(), key=int, reverse=True) if matches else []
-        for uid in uids[:MAX_REPLY_MESSAGES]:
+        for uid in (uid for uid in uids[:MAX_REPLY_MESSAGES] if int(uid) > boundary):
             status, parts = client.uid('fetch', uid, '(BODY.PEEK[])')
             if status != 'OK':
                 raise RuntimeError('Review inbox fetch failed')
@@ -79,5 +96,5 @@ def read_review_reply(token, sender, option_count, notice_count):
                 except (LookupError, MessageError, ValueError):
                     continue
                 if command is not None:
-                    return command
+                    return (command, {'uid_validity': validity, 'uid': int(uid)}) if with_cursor else command
     return None

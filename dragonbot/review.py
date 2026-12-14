@@ -1,7 +1,7 @@
 """Persist a route failure for an email reply or a timed retry."""
 from secrets import token_hex
 
-from .checklist import alternatives, reviewable_choices, route_key, sighting_guidance
+from .checklist import alternatives, fingerprint, reviewable_choices, route_key, sighting_guidance
 from .core import StoryPositionError
 
 
@@ -30,12 +30,15 @@ def review_scope(state, blue_mode):
     return {'replay_id': current['id'], 'row': current['row']} if current else {}
 
 
-def new_review(state, account, reason, details, choice, retry_at, blue_mode=False, *, target=None):
+def new_review(state, account, reason, details, choice, retry_at, blue_mode=False, *, target=None, observed_options=()):
     review = {'token': token_hex(16), 'account': account, 'reason': reason,
               'details': details, **review_scope(state, blue_mode),
               'options': [], 'allowed': [], 'next_email_at': 0, 'retry_without_reply_at': retry_at}
     if blue_mode:
-        review['target'] = target or (choice.attempt.get('target', 'blue') if choice else 'blue')
+        attempt = choice.attempt if choice else state.get('accounts', {}).get(account, {}).get('blue_attempt') or {}
+        review['target'] = target or attempt.get('target', 'blue')
+        review['incident'] = {'attempt_id': attempt.get('id'), 'stage': choice.stage if choice else attempt.get('stage'),
+                              'options': sorted(fingerprint(choice.options if choice else observed_options))}
     if choice:
         attempt = choice.attempt
         review.update(attempt_id=attempt['id'], stage=choice.stage, options=choice.options)
@@ -46,6 +49,27 @@ def new_review(state, account, reason, details, choice, retry_at, blue_mode=Fals
             review.update(review_scope(state, False))
             review.update(route=attempt['route'], allowed=reviewable_choices(choice.stage, attempt['route'], choice.options))
     return review
+
+
+def same_blue_review(previous, current):
+    if not previous or 'incident' not in previous:
+        return False
+    fields = ('account', 'blue_round_id', 'reason', 'target', 'incident', 'replay_id', 'row', 'route')
+    if any(previous.get(field) != current.get(field) for field in fields):
+        return False
+    return (tuple(previous.get('expected', ())) == tuple(current.get('expected', ()))
+            and _allowed_labels(previous) == _allowed_labels(current))
+
+
+def _allowed_labels(review):
+    return sorted(fingerprint(review['options'][index - 1] for index in review['allowed']))
+
+
+def renew_review_mail(review):
+    """Issue a new mail challenge after the Sent mailbox's UID generation changes."""
+    review.update(token=token_hex(16), next_email_at=0)
+    review.pop('notice_count', None)
+    review.pop('reply_cursor', None)
 
 
 def review_body(review):

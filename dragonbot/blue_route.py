@@ -42,7 +42,7 @@ _SIGHTING_CONTEXT_ALIASES = {
     'Lower eyes and face it': ('Lower your eyes and turn to face it',),
     'Run': ("Run and hope it didn't see you",),
     'Hide behind a tree': ('Duck behind a tree', 'Hide behind the nearest tree'),
-    'Meet its gaze': ('Meet the red dragon’s gaze', 'Look it in the eye'),
+    'Meet its gaze': ('Show your bravery by meeting its gaze', 'Meet the red dragon’s gaze', 'Look it in the eye'),
 }
 _IGNORE_SCREAM = _guide_choice('scream', 'Ignore the scream', aliases=(
     'Keep walking. The cadets are just as dangerous as the dragons today',
@@ -155,6 +155,11 @@ _TARGET_RULES = {'blue': _BLUE_RULES, 'brown': _BROWN_RULES}
 _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
     'Alone': r'(?:set out|go|enter)(?: valley)? (?:by yourself|on own|without (?:company|squadmates))',
     'Towards forest center': r'(?:(?:head|walk|go|continue) )?(?:to|toward|into) (?:middle|heart|center) of (?:forest|woods)',
+    'Hide behind a tree': r'(?:hide|duck|take cover) behind (?:(?:nearest|closest|nearby) )?tree',
+    'Meet its gaze': r"(?:(?:show|prove|demonstrate) (?:bravery|courage) by )?"
+                     r"(?:meet(?:ing)? (?:its|red dragon's) gaze|look(?:ing)? it in eye)",
+    'Lower eyes and face it': r'(?:look down|lower eyes|avert gaze) and (?:turn to )?face (?:it|brown dragon)',
+    'Run': r"(?:run|flee|bolt)(?: away)? and hope (?:it|dragon) (?:did not|didn't) (?:see|notice) you",
     'Lower eyes and hold still': r'(?:look down|lower eyes|avert gaze) and (?:freeze|remain still|stay motionless)',
     'Lower eyes in respect': r'(?:respectfully (?:look down|lower eyes|avert gaze)|(?:look down|avert gaze) out of respect)',
     'Ignore the scream': r'(?:ignore (?:cry|scream) and (?:keep going|keep walking)|(?:walk|keep going) past (?:cry|scream))',
@@ -186,6 +191,8 @@ _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
 _NEGATION = re.compile(r"\b(?:no|not|never|without|avoid|refuse|nothing|instead of|rather than)\b|n't\b")
 _NEGATIVE_ACTIONS = {'Alone', 'Ignore the scream', 'Leave them to die', 'Is not your dragon, leave', 'Do nothing'}
 _OPPOSITES = {
+    'Lower eyes in respect': re.compile(r'\b(?:retreat|withdraw|back away|flee|run|hide|duck|charge|approach)\b'),
+    'Lower eyes and hold still': re.compile(r'\b(?:retreat|withdraw|back away|flee|run|face|charge|approach)\b'),
     'Hold glare and advance': re.compile(r'\b(?:look(?:ing)? away|(?:lower|avert) (?:your )?(?:eyes|gaze)|halt|retreat|back away)\b'),
     'Hold glare and watch': re.compile(r'\b(?:look(?:ing)? away|(?:lower|avert) (?:your )?(?:eyes|gaze)|retreat|back away)\b'),
     'Move slowly forward': re.compile(r'\b(?:quickly|fast|rush|charge|backward|backwards)\b'),

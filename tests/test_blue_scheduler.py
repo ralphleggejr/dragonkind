@@ -17,6 +17,30 @@ BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'le
 
 
 class BlueSchedulerTests(unittest.TestCase):
+    def test_saved_red_first_sighting_retries_with_live_guide_wording(self):
+        account = BLUE_ACCOUNTS[0]
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        attempt = {'id': 'sighting-attempt', 'stage': 'first_sighting', 'round_id': round_id,
+                   'accepted': [{'stage': 'alone_direction', 'label': 'Head toward the center of the forest'}]}
+        record = {'status': 'retry_wait', 'next_run': 3000, 'retry_at': 4000, 'blue_attempt': attempt}
+        review = {'account': account, 'attempt_id': attempt['id'], 'blue_round_id': round_id, 'target': 'blue',
+                  'stage': 'first_sighting', 'expected': ['Lower eyes and hold still', 'Lower eyes in respect'],
+                  'reason': ('Failure while following the story route '
+                             '(ChoiceReviewRequired; Expected one Blue route option at first sighting, found 0)'),
+                  'options': ['SHOW YOUR BRAVERY BY MEETING ITS GAZE', 'LOWER YOUR EYES IN RESPECT',
+                              'HIDE BEHIND A TREE'],
+                  'allowed': [], 'notice_count': 1, 'token': 'old-sighting', 'retry_without_reply_at': 4000}
+        state['accounts'][account] = record
+        state['blue_review'] = review
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.read_review_reply', return_value=None):
+            poll_route_review(state, review, 1000)
+        self.assertEqual(review['answer'], 'retry')
+        self.assertEqual(record['retry_at'], 3000)
+
     def test_legacy_entry_narrative_review_retries_once_after_verifying_saved_menu(self):
         account = BLUE_ACCOUNTS[0]
         reason = ('Failure while following the story route '

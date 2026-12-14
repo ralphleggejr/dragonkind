@@ -24,8 +24,9 @@ from .blue_report import (begin_blue_round, blue_pending_accounts, blue_target, 
     record_blue_guide_event, record_blue_result)
 from .blue_route import (BLUE_START, BLUE_TERMINALS, blue_expected, blue_guide_fallback, blue_review_candidates,
     choose_blue, recognized_blue_menu, recognized_post_red_meadow)
-from .review import ChoiceReviewRequired, REMINDER_SECONDS, new_review, review_body, review_key, review_scope
-from .review_mail import read_review_reply, review_message_id
+from .review import (ChoiceReviewRequired, REMINDER_SECONDS, new_review, renew_review_mail, review_body,
+    review_key, review_scope, same_blue_review)
+from .review_mail import ReviewMailboxChanged, read_review_reply, review_message_id
 from .retries import clear_retry_after_success, protected_pause, retryable_failure, schedule_retry
 from .cooldowns import CooldownEvidenceError, cooldown_evidence
 from .guide_advisor import advise_guide_menu
@@ -1190,6 +1191,33 @@ def is_red_valley_departure(attempt):
     return bool(accepted and accepted[-1]['stage'] == 'red_valley_bonding')
 
 
+def verified_blue_stage(attempt, labels, *, target):
+    stage = attempt['stage']
+    if attempt.get('pending'):
+        return stage
+    if is_red_valley_departure(attempt) and recognized_post_red_meadow(labels):
+        return 'meadow'
+    accepted = (attempt.get('accepted') or [])[-2:]
+    if (stage == 'first_sighting' and [choice['stage'] for choice in accepted] == [BLUE_START, 'alone_direction']
+            and all(blue_review_candidates(choice['stage'], [choice['label']], target=target) for choice in accepted)
+            and recognized_blue_menu('red_valley_bonding', labels, target=target)):
+        return 'red_valley_bonding'
+    return stage
+
+
+def active_blue_choice(page, group, control):
+    controls = story_controls(page)
+    indices = controls.evaluate_all("""(elements, {group, control}) => {
+        const painted = """ + PAINTED_ELEMENT_JS + """;
+        return elements.flatMap((element, index) =>
+            element.matches('label') && element.getAttribute('for') === control && painted(element) &&
+            (element.control?.form || element.closest('form') || element.parentElement) === group ? [index] : []);
+    }""", arg={'group': group, 'control': control})
+    if len(indices) != 1:
+        raise StoryPositionError('Expected one painted choice in the active story form')
+    return controls.nth(indices[0])
+
+
 def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
     """Play the documented center route and save only observed outcomes."""
     record = state['accounts'][account]
@@ -1226,6 +1254,8 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
         if not actions:
             actions = [row for row in rows if row['tag'] == 'BUTTON' and normalized(row['text']) not in onward_labels]
         stage = attempt['stage'] if attempt else BLUE_START
+        if shadow(row['text'] for row in actions):
+            raise BlueShadowReview(stage, actions, target=bond_target)
 
         if not actions:
             if rechecking_open_menu:
@@ -1286,23 +1316,27 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
             blue_menu_snapshot(page, group, stage, target=bond_target)
             if group is not None:
                 wait_choice_options(page, story_controls(page).nth(actions[0]['index']))
-                actions = [row for row in story_control_snapshot(page) if row['tag'] == 'LABEL' and row['painted']]
             snapshot = blue_menu_snapshot(page, group, stage, target=bond_target)
-            labels = [row['text'] for row in actions]
+            options = snapshot['options']
+            labels = [option['text'] for option in options]
             menu = sorted(fingerprint(labels))
-            menu_verified = (snapshot['settled'] and all(option['enabled'] for option in snapshot['options'])
-                             and sorted(fingerprint(option['text'] for option in snapshot['options'])) == menu)
-            if menu_verified and is_red_valley_departure(attempt) and recognized_post_red_meadow(labels):
-                # A previous build could click Continue without advancing this saved stage.
-                stage = attempt['stage'] = 'meadow'
+            menu_verified = snapshot['settled'] and all(option['enabled'] for option in options)
+            if group is None:
+                menu_verified = menu_verified and sorted(fingerprint(row['text'] for row in actions)) == menu
+                labels = [row['text'] for row in actions]
+            live_stage = verified_blue_stage(attempt, labels, target=bond_target) if attempt and menu_verified else stage
+            if live_stage != stage:
                 prior_review = state.get('blue_review', {})
                 if (prior_review.get('account') == account and prior_review.get('blue_round_id') == round_id
                         and prior_review.get('attempt_id') == attempt['id']
-                        and prior_review.get('stage') == 'red_valley_departure'):
+                        and prior_review.get('stage') == stage):
                     state.pop('blue_review')
+                print(f'Recovered the saved {dragon} route at the verified {live_stage.replace("_", " ")} menu.',
+                      flush=True)
+                stage = attempt['stage'] = live_stage
                 save_state(STATE, state)
                 rechecking_open_menu = False
-            history.record(stage, bond_target, snapshot['options'])
+            history.record(stage, bond_target, options)
             if not menu_verified:
                 raise StoryPositionError(f'Could not verify every enabled option on the {dragon} route menu')
             if not attempt:
@@ -1352,12 +1386,17 @@ def follow_blue_route(page, route, state, account, rechecking_open_menu=False):
             if stage == 'meadow' and selection.next_stage == 'orange_dragon_bonding' and not meadow_observed:
                 meadow_observed = observe_blue_meadow(page, group)
                 continue
-            target = story_controls(page).nth(actions[selection.choice_index]['index'])
+            if group is None:
+                target = story_controls(page).nth(actions[selection.choice_index]['index'])
+            else:
+                target = active_blue_choice(page, group, options[selection.choice_index]['control'])
 
             def before_action(action):
                 current = blue_menu_snapshot(page, group, stage, target=bond_target)
                 if (sorted(fingerprint(option['text'] for option in current['options'])) != menu
                         or not all(option['enabled'] for option in current['options'])
+                        or (group is not None and not target.evaluate("""(label, group) =>
+                            (label.control?.form || label.closest('form') || label.parentElement) === group""", arg=group))
                         or normalized(target.inner_text()) != normalized(selection.label)):
                     raise StoryPositionError(f'The {dragon} route choice changed before it could be submitted')
                 if action == 'before submission' or group is None:
@@ -1572,7 +1611,7 @@ def saved_blue_menu_now_recognized(state, review, record):
     if not retargeted and not review['reason'].endswith(expected):
         return False
     return (recognized_blue_menu(stage, review['options'], target=target)
-            or (is_red_valley_departure(attempt) and recognized_post_red_meadow(review['options'])))
+            or verified_blue_stage(attempt, review['options'], target=target) != stage)
 
 
 def saved_blue_entry_can_retry(state, review, record):
@@ -1610,18 +1649,33 @@ def poll_route_review(state, review, now):
         save_state(STATE, state)
 
     answer = None
+    cursor = None
     if notice_count:
         try:
-            answer = read_review_reply(review['token'], TREE_REPORT_TO, len(review['options']), notice_count)
+            arguments = (review['token'], TREE_REPORT_TO, len(review['options']), notice_count)
+            if 'blue_round_id' in review:
+                reply = read_review_reply(*arguments, after=review.get('reply_cursor'), with_cursor=True)
+                if reply is not None:
+                    answer, cursor = reply
+            else:
+                answer = read_review_reply(*arguments)
+        except ReviewMailboxChanged:
+            renew_review_mail(review)
+            save_state(STATE, state)
+            send_route_review(state, review, now)
+            return
         except Exception as error:
             print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
     if answer == 'retry' or answer in review['allowed']:
+        if cursor is not None:
+            review['reply_cursor'] = cursor
         message = f'Accepted the route review reply for {account}.'
     elif saved_blue_entry_can_retry(state, review, record):
         record['blue_attempt']['entry_narrative_rechecked'] = True
         answer = 'retry'
         message = f'Rechecking the documented entry page for {account} with the updated Continue handling.'
-    elif saved_blue_menu_now_recognized(state, review, record):
+    elif not review.get('guide_recheck_attempted') and saved_blue_menu_now_recognized(state, review, record):
+        review['guide_recheck_attempted'] = True
         answer = 'retry'
         message = f'The guide now recognizes the saved menu for {account}. Rechecking the live story.'
     elif now >= review['retry_without_reply_at']:
@@ -1660,8 +1714,15 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
     refresh_global_pause(state, configured_accounts if configured_accounts is not None else list(state['accounts']))
     if review_scope(state, blue_mode):
         review = new_review(state, account, reason, details, choice_review, now + ROUTE_REVIEW_TIMEOUT_SECONDS,
-                            blue_mode=blue_mode,
+                            blue_mode=blue_mode, observed_options=choices,
                             target=bond_target_for_attempt(state, account, record.get('blue_attempt')) if blue_mode else None)
+        if blue_mode and same_blue_review(existing, review):
+            existing.pop('answer', None)
+            existing['retry_without_reply_at'] = review['retry_without_reply_at']
+            save_state(STATE, state)
+            print(f'The same story review remains open for {account}.', flush=True)
+            send_route_review(state, existing, now)
+            return
         state[key] = review
         attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:

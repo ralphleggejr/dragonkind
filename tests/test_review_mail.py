@@ -5,7 +5,7 @@ from email.message import EmailMessage
 from unittest.mock import MagicMock, call, patch
 
 from dragonbot.mail import notify
-from dragonbot.review_mail import MAX_REPLY_MESSAGES, read_review_reply, review_message_id
+from dragonbot.review_mail import MAX_REPLY_MESSAGES, ReviewMailboxChanged, read_review_reply, review_message_id
 
 
 TOKEN = 'ab' * 16
@@ -64,6 +64,28 @@ class ReviewMailTests(unittest.TestCase):
             call('fetch', b'2', '(BODY.PEEK[])'),
         ])
         self.client.logout.assert_called_once()
+
+    def test_cursor_skips_accepted_and_earlier_replies_but_accepts_a_new_reply(self):
+        self.messages(reply('RETRY'), reply('CHOOSE 2'), reply('Thanks'))
+        command, cursor = read_review_reply(TOKEN, SENDER, 3, 1, with_cursor=True)
+        self.assertEqual(command, 2)
+        self.assertEqual(cursor, {'uid_validity': '123', 'uid': 2})
+
+        self.client.uid.reset_mock()
+        self.assertIsNone(read_review_reply(TOKEN, SENDER, 3, 1, after=cursor, with_cursor=True))
+        self.assertEqual(self.client.uid.call_args_list, [
+            call('search', None, 'UID', '3:*', 'SUBJECT', f'"{TOKEN}"'),
+            call('fetch', b'3', '(BODY.PEEK[])'),
+        ])
+
+        self.messages(reply('RETRY'), reply('CHOOSE 2'), reply('Thanks'), reply('RETRY'))
+        self.assertEqual(read_review_reply(TOKEN, SENDER, 3, 1, after=cursor, with_cursor=True),
+                         ('retry', {'uid_validity': '123', 'uid': 4}))
+
+    def test_cursor_from_another_uid_generation_is_rejected_before_search(self):
+        with self.assertRaises(ReviewMailboxChanged):
+            read_review_reply(TOKEN, SENDER, 3, 1, after={'uid_validity': '122', 'uid': 5}, with_cursor=True)
+        self.client.uid.assert_not_called()
 
     def test_ignores_wrong_author_wrong_subject_forward_and_quoted_commands(self):
         self.messages(

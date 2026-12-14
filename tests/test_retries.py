@@ -6,8 +6,11 @@ import unittest
 from unittest.mock import patch
 
 from dragonbot.__main__ import handle_account_failure, poll_route_review, retry_pending_notifications, run_scheduler
-from dragonbot.core import load_state
+from dragonbot.blue_report import begin_blue_round
+from dragonbot.core import StoryPositionError, load_state
 from dragonbot.retries import (clear_retry_after_success, protected_pause, retryable_failure, schedule_retry)
+from dragonbot.review import ChoiceReviewRequired
+from dragonbot.review_mail import ReviewMailboxChanged
 from dragonbot.runtime import account_deadline, next_attempt
 
 REASON = 'Failure while waiting for the verification email (abort)'
@@ -255,6 +258,100 @@ class AutomaticRetries(unittest.TestCase):
                 poll_route_review(state, review, 4600)
                 self.assertNotIn('answer', review)
                 self.assertNotIn('retry_at', state['accounts']['a'])
+
+    def test_blue_timed_retries_keep_one_review_until_the_incident_changes(self):
+        account, now = 'owner@example.test', [1000]
+        state = {'accounts': {account: {'next_run': 4800}}, 'global_pause': False}
+        begin_blue_round(state, [account])
+        state['accounts'][account]['blue_attempt'] = {'id': 'attempt-1', 'round_id': state['blue_round']['id'],
+                                                     'stage': 'injured_cadet', 'accepted': []}
+        choices = ['First option', 'Second option']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.time.time', side_effect=lambda: now[0]), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None), \
+                 patch('dragonbot.__main__.notify') as mail:
+                handle_account_failure(state, account, REASON, choices=choices, blue_mode=True)
+                token = state['blue_review']['token']
+                poll_route_review(state, state['blue_review'], 4600)
+                self.assertEqual(state['blue_review']['answer'], 'timeout_retry')
+                self.assertEqual(account_deadline(state['accounts'][account]), 4800)
+                now[0] = 4800
+                state = load_state(path)
+                handle_account_failure(state, account, REASON, choices=choices[::-1], blue_mode=True)
+                mail.assert_called_once()
+                self.assertEqual(state['blue_review']['token'], token)
+                self.assertNotIn('answer', state['blue_review'])
+                self.assertEqual(state['blue_review']['retry_without_reply_at'], 8400)
+                poll_route_review(state, state['blue_review'], 8399)
+                self.assertNotIn('answer', state['blue_review'])
+                poll_route_review(state, state['blue_review'], 8400)
+                self.assertEqual(state['blue_review']['answer'], 'timeout_retry')
+
+                now[0] = 8400
+                handle_account_failure(state, account, REASON, choices=['First option', 'New option'], blue_mode=True)
+                self.assertNotEqual(state['blue_review']['token'], token)
+                self.assertEqual(mail.call_count, 2)
+
+    def test_blue_repeat_keeps_email_option_numbers_and_reply_cursor_after_restart(self):
+        account = 'owner@example.test'
+        state = {'accounts': {account: {}}, 'global_pause': False}
+        begin_blue_round(state, [account])
+        attempt = {'id': 'attempt-1', 'round_id': state['blue_round']['id'], 'stage': 'injured_cadet'}
+        state['accounts'][account]['blue_attempt'] = attempt
+        error = StoryPositionError('Injured cadet choice needs review')
+        labels = ['Help the cadet', 'Leave the cadet']
+        choice = ChoiceReviewRequired(error, attempt, attempt['stage'], labels,
+                                      expected=('Leave them to die',), allowed=[2])
+        cursor = {'uid_validity': '12', 'uid': 17}
+        newer_cursor = {'uid_validity': '12', 'uid': 24}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.notify') as mail, \
+                 patch('dragonbot.__main__.read_review_reply', side_effect=[(2, cursor), None, ('retry', newer_cursor)]) as read:
+                handle_account_failure(state, account, str(error), choice_review=choice, blue_mode=True)
+                review = state['blue_review']
+                poll_route_review(state, review, 1000)
+                self.assertEqual(review['answer'], 2)
+                self.assertEqual(review['reply_cursor'], cursor)
+
+                state = load_state(path)
+                attempt = state['accounts'][account]['blue_attempt']
+                reordered = ChoiceReviewRequired(error, attempt, attempt['stage'], labels[::-1],
+                                                  expected=('Leave them to die',), allowed=[1])
+                handle_account_failure(state, account, str(error), choice_review=reordered, blue_mode=True)
+                review = state['blue_review']
+                self.assertEqual(review['options'], labels)
+                self.assertEqual(review['allowed'], [2])
+                poll_route_review(state, review, 1001)
+                self.assertEqual(read.call_args.kwargs['after'], cursor)
+                self.assertNotIn('answer', review)
+                poll_route_review(state, review, 1002)
+                self.assertEqual(review['answer'], 'retry')
+                self.assertEqual(review['reply_cursor'], newer_cursor)
+                mail.assert_called_once()
+
+    def test_blue_review_renews_the_challenge_if_gmail_resets_its_uid_generation(self):
+        account = 'owner@example.test'
+        state = {'accounts': {account: {}}, 'global_pause': False}
+        begin_blue_round(state, [account])
+        with tempfile.TemporaryDirectory() as directory:
+            with patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+                 patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.notify') as mail, \
+                 patch('dragonbot.__main__.read_review_reply', side_effect=ReviewMailboxChanged):
+                handle_account_failure(state, account, REASON, blue_mode=True)
+                review = state['blue_review']
+                previous_token = review['token']
+                review['reply_cursor'] = {'uid_validity': '12', 'uid': 17}
+                poll_route_review(state, review, 1001)
+
+                self.assertNotIn('reply_cursor', review)
+                self.assertNotIn('answer', review)
+                self.assertNotEqual(review['token'], previous_token)
+                self.assertEqual(mail.call_count, 2)
 
 
 if __name__ == '__main__':
