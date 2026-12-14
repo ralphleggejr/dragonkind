@@ -8,10 +8,11 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, continue_story_narrative,
-                               follow_blue_route, observe_blue_meadow, story_control_snapshot, tree_choice_group)
+                               follow_blue_route, observe_blue_meadow, report_play_failure, story_control_snapshot,
+                               tree_choice_group)
 from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import StoryPositionError
 
@@ -474,6 +475,47 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(state["blue_round"]["results"][ACCOUNT]["outcome"], "orange_death")
         self.assertEqual(requests[-2:], ["/rotunda", "/"])
+
+    def test_closed_orange_page_gets_one_normal_retry_before_email_review(self):
+        state = self.saved_blue_story('orange_result', [
+            {'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}])
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.close()
+        with self.assertRaises(BrowserError) as closed:
+            page.locator('button').count()
+        with tempfile.TemporaryDirectory() as directory, patch('dragonbot.__main__.notify') as notify, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.time.time', return_value=1000) as clock:
+            report_play_failure(page, ROUTE, state, ACCOUNT, closed.exception, 'following the story route', True)
+            saved = json.loads((Path(directory) / 'state.json').read_text())
+            record = saved['accounts'][ACCOUNT]
+            self.assertIn('TargetClosedError', record['reason'])
+            self.assertEqual(record['story_diagnostic'], {'available': False, 'page_closed': True,
+                                                          'browser_connected': True})
+            self.assertEqual(record['retry_at'], 1300)
+            self.assertEqual(record['blue_attempt']['stage'], 'orange_result')
+            self.assertNotIn('blue_review', saved)
+            self.assertEqual(saved['blue_round']['results'], {})
+            notify.assert_not_called()
+            clock.return_value = 1300
+            report_play_failure(page, ROUTE, saved, ACCOUNT, closed.exception, 'following the story route', True)
+            self.assertEqual(saved['blue_review']['retry_without_reply_at'], 4900)
+            notify.assert_called_once()
+
+    def test_reopened_orange_result_finishes_without_replaying_the_choice(self):
+        state = self.saved_blue_story('orange_result', [
+            {'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}])
+        state['accounts'][ACCOUNT]['blue_attempt']['orange_session_retried'] = True
+        state, selected, requests, error = self.exercise(ORANGE_CHOICES[-1:], 'Incinerated', state=state)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [])
+        self.assertEqual(requests[-2:], ['/rotunda', '/'])
+        result = state['blue_round']['results'][ACCOUNT]
+        self.assertEqual(result['attempt_id'], 'saved-attempt')
+        self.assertEqual(result['outcome'], 'orange_death')
+        self.assertEqual(result['evidence']['source'], 'site_countdown')
 
     def test_orange_death_narrative_requires_a_confirmed_terminal(self):
         state = self.saved_blue_story('orange_dragon_approach')

@@ -70,6 +70,8 @@ The runner checks unfamiliar wording against the machine-readable PDF guide in `
 
 After updating, a saved Orange timeout after “Run. This was a mistake” with a single visible Continue link and no choices gets one automatic recheck. The runner still requires a confirmed result and site cooldown.
 
+If Playwright loses the page after the runner has saved the Orange choice (`TargetClosedError` at `orange_result`), the runner keeps the normal account retry and lets other eligible accounts continue. This also applies to a matching unanswered review saved before the update. The first retry is normally five minutes after the failure, or later if a site cooldown applies. A fresh login checks the cooldown and story state. Closing the browser alone never counts as a result. A repeated closure on the same attempt or an unconfirmed submission still goes to review.
+
 The round checklist email lists choices made with the wording fallback and any unresolved OpenAI lookups. Ambiguous menus and unresolved advice open a review email with a one-hour retry. If a retry reaches the same unresolved scene and menu, reply to the original email. The runner keeps that review open across retries. Shadow options pause the account for manual review.
 
 To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.

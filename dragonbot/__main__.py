@@ -470,7 +470,10 @@ def story_page_status(page):
                 'controls': [row for row in story_control_snapshot(page, page.locator('a, button, label[for^="choice-"]'))
                              if row['tag'] in ('A', 'BUTTON', 'LABEL')]}
     except Exception:
-        return {'available': False}
+        # These flags are cached by Playwright even when the DOM is no longer accessible.
+        browser = page.context.browser
+        return {'available': False, 'page_closed': page.is_closed(),
+                'browser_connected': browser.is_connected() if browser is not None else None}
 
 
 def prepare_login(page):
@@ -1615,18 +1618,44 @@ def saved_blue_menu_now_recognized(state, review, record):
             or verified_blue_stage(attempt, review['options'], target=target) != stage)
 
 
-def saved_orange_timeout_can_retry(state, review, record):
-    reason = 'Failure while following the story route (TimeoutError)'
+def matches_orange_result_review(state, review, record):
     attempt = record.get('blue_attempt') or {}
-    diagnostic = record.get('story_diagnostic') or {}
+    incident = review.get('incident') or {}
     round_id = state.get('blue_round', {}).get('id')
-    if (not round_id or review.get('blue_round_id') != round_id or attempt.get('round_id') != round_id
-            or review.get('reason') != reason or record.get('reason') != reason or 'stage' in review
-            or not attempt.get('id') or attempt.get('stage') != 'orange_result' or attempt.get('pending')
-            or review.get('incident', {}).get('attempt_id') != attempt['id']
-            or review.get('incident', {}).get('stage') != 'orange_result'
-            or attempt.get('orange_continue_rechecked') or record.get('death_screen_seen')
-            or not attempt.get('accepted') or attempt['accepted'][-1]['stage'] != 'orange_dragon_approach'
+    return bool(round_id and review.get('blue_round_id') == attempt.get('round_id') == round_id
+                and 'stage' not in review and review.get('reason') == record.get('reason')
+                and attempt.get('id') and incident.get('attempt_id') == attempt['id']
+                and incident.get('stage') == attempt.get('stage') == 'orange_result'
+                and not attempt.get('pending') and attempt.get('accepted')
+                and attempt['accepted'][-1]['stage'] == 'orange_dragon_approach')
+
+
+def release_closed_orange_review(state):
+    """Keep the scheduled account retry, without holding the rotation for a lost page."""
+    review = state['blue_review']
+    account = review['account']
+    record = state['accounts'][account]
+    if (review.get('reason') != 'Failure while following the story route (TargetClosedError)'
+            or review.get('answer') is not None or state.get('global_pause') or protected_pause(record)
+            or record.get('status') != 'retry_wait' or 'retry_at' not in record
+            or (record.get('story_diagnostic') or {}).get('available') is not False
+            or not matches_orange_result_review(state, review, record)
+            or record['blue_attempt'].get('orange_session_retried')):
+        return False
+    record['blue_attempt']['orange_session_retried'] = True
+    state.pop('blue_review')
+    save_state(STATE, state)
+    deadline = datetime.fromtimestamp(account_deadline(record)).astimezone().isoformat()
+    print(f'Lost the Orange result page for {account} (TargetClosedError). '
+          f'Fresh login scheduled for {deadline}. Other accounts can continue.', flush=True)
+    return True
+
+
+def saved_orange_timeout_can_retry(state, review, record):
+    diagnostic = record.get('story_diagnostic') or {}
+    if (review.get('reason') != 'Failure while following the story route (TimeoutError)'
+            or not matches_orange_result_review(state, review, record)
+            or record['blue_attempt'].get('orange_continue_rechecked') or record.get('death_screen_seen')
             or diagnostic.get('path') != '/play'):
         return False
     rows = diagnostic.get('controls', ())
@@ -1748,6 +1777,8 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
             send_route_review(state, existing, now)
             return
         state[key] = review
+        if blue_mode and release_closed_orange_review(state):
+            return
         attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:
             review['attachment'] = attachment
@@ -2094,6 +2125,8 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
                        or (blue_mode and review['account'] not in blue_pending_accounts(state))):
             state.pop(key)
             save_state(STATE, state)
+            review = None
+        if blue_mode and review and release_closed_orange_review(state):
             review = None
         if review:
             poll_route_review(state, review, now)

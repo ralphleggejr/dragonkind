@@ -11,12 +11,72 @@ from dragonbot.blue_report import begin_blue_round, blue_target, record_blue_res
 from dragonbot.core import load_state
 from dragonbot.replay import CHECKLIST_SHADOW_REASON, release_saved_checklist_shadows
 from dragonbot.retries import protected_pause
+from dragonbot.review import new_review
 
 
 BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'leggefamilyco@gmail.com']
 
 
 class BlueSchedulerTests(unittest.TestCase):
+    def test_saved_closed_orange_session_releases_rotation_and_preserves_deadlines(self):
+        waiting, closed, ready = BLUE_ACCOUNTS
+        state = {'accounts': {waiting: {'status': 'cooldown', 'next_run': 5000},
+                              ready: {'status': 'cooldown', 'next_run': 900}}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        reason = 'Failure while following the story route (TargetClosedError)'
+        attempt = {'id': 'orange', 'round_id': state['blue_round']['id'], 'stage': 'orange_result',
+                   'accepted': [{'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}]}
+        state['accounts'][closed] = {'status': 'retry_wait', 'reason': reason, 'blue_attempt': attempt,
+                                     'story_diagnostic': {'available': False}, 'retry_attempts': 1,
+                                     'retry_at': 1300, 'next_run': 1500}
+        state['blue_review'] = new_review(state, closed, reason, '', None, 4600, blue_mode=True)
+        state['blue_review']['notice_count'] = 1
+        played = []
+
+        def run_one(engine, route, saved, account, headless):
+            played.append(account)
+            saved['accounts'][account].update(status='cooldown', next_run=6000)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            path.write_text(json.dumps(state))
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.configuration', return_value={'accounts': BLUE_ACCOUNTS, 'blue_mode': True}), \
+                 patch('dragonbot.__main__.time.time', return_value=1400) as clock, \
+                 patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
+                 patch('playwright.sync_api.sync_playwright'), \
+                 patch('dragonbot.__main__.run_account', side_effect=run_one), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None) as read_reply:
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+                self.assertEqual(played, [ready])
+                saved = load_state(path)
+                self.assertNotIn('blue_review', saved)
+                self.assertEqual(saved['accounts'][closed]['retry_at'], 1300)
+                self.assertEqual(saved['accounts'][closed]['next_run'], 1500)
+                self.assertEqual(saved['accounts'][closed]['blue_attempt']['accepted'], attempt['accepted'])
+                self.assertEqual(saved['blue_round']['results'], {})
+                clock.return_value = 1500
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+                self.assertEqual(played, [ready, closed])
+                read_reply.assert_not_called()
+
+    def test_lost_session_during_unconfirmed_orange_submission_still_requires_review(self):
+        account = BLUE_ACCOUNTS[0]
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        attempt = {'id': 'orange', 'round_id': state['blue_round']['id'], 'stage': 'orange_dragon_approach',
+                   'accepted': [], 'pending': {'stage': 'orange_dragon_approach', 'options': ['run', 'stay']}}
+        state['accounts'][account] = {'blue_attempt': attempt, 'story_diagnostic': {'available': False}}
+        with tempfile.TemporaryDirectory() as directory, patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.notify') as notify:
+            handle_account_failure(state, account, 'Failure while following the story route (TargetClosedError)',
+                                   blue_mode=True)
+            notify.assert_called_once()
+        self.assertEqual(state['blue_review']['account'], account)
+        self.assertIn('pending', attempt)
+
     def test_saved_red_first_sighting_retries_with_live_guide_wording(self):
         account = BLUE_ACCOUNTS[0]
         state = {'accounts': {}, 'global_pause': False}
