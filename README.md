@@ -48,13 +48,26 @@ For a foreground windowless run instead, use `bash scripts/run-mac.sh --headless
 
 ### Update an existing Mac service
 
-Run this between attempts, when Chromium is closed:
+Use `main` for Mac updates. Run this between attempts, when Chromium is closed.
 
 ```bash
-cd "$HOME/Projects/dragonkind-git" && bash scripts/service-mac.sh stop && git pull --ff-only origin main && bash scripts/service-mac.sh start && bash scripts/service-mac.sh status
+cd ~/Projects/dragonkind-git
+bash scripts/service-mac.sh update
 ```
 
-The update reuses the installed visible Chromium service, local `.env`, saved cooldowns, and protected pauses. Restarting the service also removes the former email update LaunchAgent if it was installed. Login codes, reports, and review replies use the existing mail configuration. Docker remains available for Windows.
+The launcher fetches `origin/main`, switches to `main`, and fast-forwards to the fetched commit. It verifies the checkout before stopping the service, then starts it and prints the branch, commit, and service status. A failed fetch, uncommitted tracked changes, or local commits missing from `origin/main` stop the update before the service is interrupted. The existing browser mode, local `.env`, saved cooldowns, and protected pauses are preserved.
+
+**One-time switch from an older launcher** — If your Mac still uses the recovery branch or the launcher predates `update`, run this once to install the new commands.
+
+```bash
+cd ~/Projects/dragonkind-git &&
+git fetch --prune origin &&
+git switch main &&
+git merge --ff-only origin/main &&
+bash scripts/service-mac.sh restart
+```
+
+`restart` stops and starts the service using the current checkout without fetching code. Use `bash scripts/service-mac.sh status` to check the local version and service without restarting.
 
 ### Blue Dragon mode
 
