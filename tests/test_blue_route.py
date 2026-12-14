@@ -82,6 +82,19 @@ class BlueRouteTests(unittest.TestCase):
         with self.assertRaises(StoryPositionError):
             choose_blue('meadow', [blue, brown, orange, 'Follow the shadow'])
 
+    def test_reworded_blue_confirmation_matches_by_intent_in_any_order(self):
+        stage = 'blue_dragon_bonding'
+        labels = ['No. I have better odds with the Orange', 'Yes, this is my moment',
+                  'Nope. I’d rather live bonded to a Brown than die pursuing a Blue']
+        self.assertTrue(recognized_blue_menu(stage, labels))
+        self.assertEqual(blue_guide_fallback(stage, labels, self.fail),
+                         (BlueChoice(labels[1], 'blue_dragon_approach', 1), 'guide'))
+        self.assertEqual(blue_guide_fallback(stage, labels, self.fail, target='brown'),
+                         (BlueChoice(labels[2], 'brown_dragon_bonding', 2), 'guide'))
+        for refusal in ('Absolutely not', 'Yes, switch to Brown'):
+            labels[1] = refusal
+            self.assertIsNone(blue_guide_fallback(stage, labels)[0])
+
     def test_brown_target_can_take_the_documented_crossover_at_blue_confirmation(self):
         stage = 'blue_dragon_bonding'
         labels = ['Change to Orange', 'Change to Brown', 'Absolutely, Blue Dragon']

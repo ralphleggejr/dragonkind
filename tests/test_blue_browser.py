@@ -355,6 +355,17 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertEqual(result['outcome'], 'brown_bond')
         self.assertEqual(result['evidence']['bond_text'], BROWN_SUCCESS)
 
+    def test_live_blue_confirmation_continues_without_review(self):
+        labels = ['ABSOLUTELY. MY WHOLE LIFE HINGES ON THIS MOMENT',
+                  'NOPE. I’D RATHER LIVE BONDED TO A BROWN THAN DIE PURSUING A BLUE',
+                  'NO. I HAVE BETTER ODDS WITH THE ORANGE']
+        steps = [(labels[0], labels), *BLUE_CHOICES[1:]]
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS,
+                                                  state=self.saved_blue_story('blue_dragon_bonding'))
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
     def test_saved_blue_confirmation_can_cross_over_to_brown(self):
         steps = [('Change to Brown', BLUE_CHOICES[0][1]), *BROWN_CHOICES]
         state, selected, _, error = self.exercise(steps, BROWN_SUCCESS,

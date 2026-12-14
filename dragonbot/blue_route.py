@@ -179,7 +179,14 @@ _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
     'Launch yourself right': r'(?:leap|jump|spring|dive|throw yourself) (?:to )?(?:right|right side)',
     'Move slowly forward': r'(?:take (?:careful|slow|cautious) step forward|(?:step|walk|move) forward (?:cautiously|slowly|carefully))',
     'Run after the Brown': r'(?:chase|pursue|follow) (?:brown(?: dragon)?|it)',
-    'Change to Brown': r'(?:switch|change) (?:over )?to brown(?: dragon)?',
+    # The Blue confirmation spells out both alternatives as refusals. The Brown
+    # answer also mentions Blue, so matching a color alone would switch routes.
+    'Absolutely, Blue Dragon': (
+        r"(?:absolutely|yes)(?!.*(?:\b(?:no|nope|not|never|brown|orange|leave|run)\b|n't\b))(?: .+)?"),
+    'Change to Orange': r'(?:no|nope) (?:i have )?better odds with orange(?: dragon)?',
+    'Change to Brown': (
+        r"(?:switch|change) (?:over )?to brown(?: dragon)?|"
+        r"(?:no|nope) (?:i'd|i would) rather live bonded to brown than die pursuing blue"),
     'Your heart is sure.': r"(?:you(?: are|'re) (?:sure|certain) (?:this|it) is dragon|heart knows this is dragon)",
     'Mount the Brown’s tail': r"(?:climb|jump|leap) (?:on|onto) (?:brown(?: dragon)?'s|its) tail",
     'Throw your weight': r'(?:throw|shift) (?:all of )?weight (?:into it|forward)',
