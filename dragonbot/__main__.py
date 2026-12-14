@@ -684,10 +684,13 @@ def confirm_login(page, allow_existing_session=False, progress=None):
     return 'in_progress' if current.path in ('/archway', '/play') else 'authenticated'
 
 
+CONTINUE_NAME = re.compile(r'^Continue$', re.IGNORECASE)
+
+
 def wait_story_ready(page, allow_result=False, result_marker=None):
     ready = story_controls(page).or_(page.locator(os.environ['DEATH_SELECTOR']))
     if allow_result:
-        ready = ready.or_(page.get_by_role('link', name='Continue', exact=True))
+        ready = ready.or_(page.get_by_role('link', name=CONTINUE_NAME))
     if os.environ.get('DEATH_NARRATIVE_SELECTOR'):
         ready = ready.or_(page.locator(os.environ['DEATH_NARRATIVE_SELECTOR']))
     if result_marker is not None:
@@ -909,7 +912,7 @@ def follow_checklist(page, route, state, account, rechecking_open_menu=False):
             wait_rendered(page, visible(page, 'DEATH_SELECTOR').first)
             finish_story_result(page, route, state, account)
             return
-        result = page.get_by_role('link', name='Continue', exact=True).filter(visible=True)
+        result = page.get_by_role('link', name=CONTINUE_NAME).filter(visible=True)
         rows = read_story_controls(page, wait_all_choices=False)
         action_rows = [row for row in rows if row['tag'] == 'LABEL']
         result_rows = [row for row in story_control_snapshot(page, result) if row['painted']]
@@ -1163,9 +1166,8 @@ def continue_story_narrative(page, stage, narrative, *, target='blue'):
 
     if not painted_indices(marker):
         return False
-    continue_name = re.compile(r'^Continue$', re.IGNORECASE)
-    onward = page.get_by_role('button', name=continue_name).or_(
-        page.get_by_role('link', name=continue_name)).filter(visible=True)
+    onward = page.get_by_role('button', name=CONTINUE_NAME).or_(
+        page.get_by_role('link', name=CONTINUE_NAME)).filter(visible=True)
     positions = painted_indices(onward)
     if len(positions) != 1:
         raise StoryPositionError('Expected one painted Continue on the documented narrative page')

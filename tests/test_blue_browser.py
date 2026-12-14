@@ -185,7 +185,11 @@ def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_na
                     const onward = retainNarrativeChoices && scene === 0
                         ? '<button data-page-back style="text-transform:uppercase" onclick="wrongControl()">Back</button>' +
                           '<button data-page-next style="text-transform:uppercase" onclick="next()">Continue</button>'
-                        : '<a href="/play" onclick="event.preventDefault(); next()">Continue</a>';
+                        : menu.includes('incinerated')
+                            ? '<button data-page-next style="visibility:hidden">Continue</button>' +
+                              '<button data-page-back onclick="wrongControl()">BACK</button>' +
+                              '<a href="/play" onclick="event.preventDefault(); next()">CONTINUE</a>'
+                            : '<a href="/play" onclick="event.preventDefault(); next()">Continue</a>';
                     document.body.innerHTML = '<section><p></p>' + onward + '</section>';
                     document.querySelector('p').textContent = menu;
                     if (retainNarrativeChoices) retainInactivePanels();
@@ -452,6 +456,13 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertTrue(result['evidence']['death_screen_seen'])
         self.assertEqual(result['evidence']['source'], 'site_countdown')
         self.assertEqual(requests[-2:], ['/rotunda', '/'])
+
+    def test_orange_run_with_hidden_button_and_uppercase_continue_link(self):
+        state = self.saved_blue_story("orange_dragon_approach")
+        state, _, requests, error = self.exercise(ORANGE_CHOICES[-2:], "Incinerated", state=state)
+        self.assertIsNone(error)
+        self.assertEqual(state["blue_round"]["results"][ACCOUNT]["outcome"], "orange_death")
+        self.assertEqual(requests[-2:], ["/rotunda", "/"])
 
     def test_orange_death_narrative_requires_a_confirmed_terminal(self):
         state = self.saved_blue_story('orange_dragon_approach')
