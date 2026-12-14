@@ -1157,21 +1157,29 @@ def bond_target_for_attempt(state, account, attempt):
 
 def continue_story_narrative(page, stage, narrative, *, target='blue'):
     marker = page.get_by_text(narrative, exact=True).filter(visible=True)
-    if not marker.count():
+
+    def painted_indices(controls):
+        return [row['index'] for row in story_control_snapshot(page, controls) if row['painted']]
+
+    if not painted_indices(marker):
         return False
-    onward = page.get_by_role('button', name='Continue', exact=True).or_(
-        page.get_by_role('link', name='Continue', exact=True)).filter(visible=True)
+    continue_name = re.compile(r'^Continue$', re.IGNORECASE)
+    onward = page.get_by_role('button', name=continue_name).or_(
+        page.get_by_role('link', name=continue_name)).filter(visible=True)
+    positions = painted_indices(onward)
+    if len(positions) != 1:
+        raise StoryPositionError('Expected one painted Continue on the documented narrative page')
 
     def before_click():
         options = page.evaluate('() => (' + CHOICE_OPTIONS_JS + ')(document.body).options')
         if shadow(option['text'] for option in options):
             raise BlueShadowReview(stage, options, target=target)
-        if options or marker.count() != 1 or onward.count() != 1:
-            raise StoryPositionError('The documented narrative page changed before Continue')
+        # The site retains adjacent scenes in the DOM while their choices are hidden.
+        if (any(option['painted'] for option in options) or len(painted_indices(marker)) != 1
+                or painted_indices(onward) != positions):
+            raise StoryPositionError('The active story controls changed before the documented Continue')
 
-    if onward.count() != 1:
-        raise StoryPositionError('Expected one Continue on the documented narrative page')
-    click_transition(page, onward, before_click=before_click)
+    click_transition(page, onward.nth(positions[0]), before_click=before_click)
     return True
 
 
@@ -1567,6 +1575,26 @@ def saved_blue_menu_now_recognized(state, review, record):
             or (is_red_valley_departure(attempt) and recognized_post_red_meadow(review['options'])))
 
 
+def saved_blue_entry_can_retry(state, review, record):
+    # The old narrative guard mistook the hidden entry menu for active choices.
+    known_failure = ('Failure while following the story route '
+                     '(StoryPositionError; The documented narrative page changed before Continue)')
+    round_id = state.get('blue_round', {}).get('id')
+    attempt = record.get('blue_attempt') or {}
+    diagnostic = record.get('story_diagnostic') or {}
+    if (review.get('reason') != known_failure or record.get('reason') != known_failure or 'stage' in review
+            or not round_id or review.get('blue_round_id') != round_id or attempt.get('round_id') != round_id
+            or not attempt.get('id') or attempt.get('stage') != BLUE_START or attempt.get('accepted')
+            or attempt.get('pending') or attempt.get('entry_narrative_rechecked') or diagnostic.get('path') != '/play'):
+        return False
+    rows = diagnostic.get('controls', ())
+    choices = [row for row in rows if row['tag'] == 'LABEL']
+    continue_count = sum(row['painted'] and normalized(row['text']) == 'continue' for row in rows
+                         if row['tag'] in ('BUTTON', 'A'))
+    return (continue_count == 1 and all(not choice['painted'] for choice in choices)
+            and recognized_blue_menu(BLUE_START, [choice['text'] for choice in choices]))
+
+
 def poll_route_review(state, review, now):
     if review.get('answer') is not None:
         return
@@ -1589,6 +1617,10 @@ def poll_route_review(state, review, now):
             print(f'Unable to check for a route review reply ({type(error).__name__}).', flush=True)
     if answer == 'retry' or answer in review['allowed']:
         message = f'Accepted the route review reply for {account}.'
+    elif saved_blue_entry_can_retry(state, review, record):
+        record['blue_attempt']['entry_narrative_rechecked'] = True
+        answer = 'retry'
+        message = f'Rechecking the documented entry page for {account} with the updated Continue handling.'
     elif saved_blue_menu_now_recognized(state, review, record):
         answer = 'retry'
         message = f'The guide now recognizes the saved menu for {account}. Rechecking the live story.'

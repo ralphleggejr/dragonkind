@@ -17,6 +17,48 @@ BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'le
 
 
 class BlueSchedulerTests(unittest.TestCase):
+    def test_legacy_entry_narrative_review_retries_once_after_verifying_saved_menu(self):
+        account = BLUE_ACCOUNTS[0]
+        reason = ('Failure while following the story route '
+                  '(StoryPositionError; The documented narrative page changed before Continue)')
+        labels = ['Enter the valley with two of your squadmates', 'Enter the valley alone',
+                  'Enter the valley with one of your squadmates']
+        continuation = {'tag': 'BUTTON', 'text': 'CONTINUE', 'painted': True}
+        choices = [{'tag': 'LABEL', 'text': label, 'painted': False} for label in labels]
+        diagnostic = {'path': '/play', 'controls': [continuation, *choices]}
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        attempt = {'id': 'entry-attempt', 'stage': 'enter_threshing', 'round_id': round_id, 'accepted': []}
+        record = {'status': 'retry_wait', 'next_run': 3000, 'retry_at': 4000, 'reason': reason,
+                  'blue_attempt': attempt, 'story_diagnostic': diagnostic}
+        review = {'account': account, 'blue_round_id': round_id, 'target': 'blue', 'reason': reason,
+                  'options': [], 'allowed': [], 'notice_count': 1, 'token': 'old-entry-review',
+                  'retry_without_reply_at': 4000}
+        state['accounts'][account] = record
+        state['blue_review'] = review
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            with patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None):
+                diagnostic['controls'].append({'tag': 'LABEL', 'text': 'Follow the Shadow', 'painted': False})
+                poll_route_review(state, review, 1000)
+                self.assertNotIn('answer', review)
+                diagnostic['controls'].pop()
+                choices[0]['painted'] = True
+                poll_route_review(state, review, 1000)
+                self.assertNotIn('answer', review)
+                choices[0]['painted'] = False
+                poll_route_review(state, review, 1000)
+                saved = load_state(path)
+                self.assertEqual(saved['blue_review']['answer'], 'retry')
+                restored_record = saved['accounts'][account]
+                self.assertEqual(restored_record['retry_at'], 3000)
+                self.assertTrue(restored_record['blue_attempt']['entry_narrative_rechecked'])
+                saved['blue_review'].pop('answer')
+                poll_route_review(saved, saved['blue_review'], 1000)
+                self.assertNotIn('answer', saved['blue_review'])
+
     def test_default_configuration_runs_only_the_requested_blue_accounts(self):
         settings = dict.fromkeys(REQUIRED, 'test')
         with patch.dict(os.environ, settings, clear=True):

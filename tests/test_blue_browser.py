@@ -10,8 +10,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
-from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, follow_blue_route,
-                               observe_blue_meadow, story_control_snapshot, tree_choice_group)
+from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, continue_story_narrative,
+                               follow_blue_route, observe_blue_meadow, story_control_snapshot, tree_choice_group)
 from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import StoryPositionError
 
@@ -20,6 +20,7 @@ ACCOUNT = 'reader@example.test'
 ROUTE = {'blue_mode': True, 'accounts': [ACCOUNT], 'cooldown_seconds': 14400}
 BLUE_SUCCESS = 'You bonded with a Blue dragon.'
 BROWN_SUCCESS = 'You bonded with a Brown dragon.'
+PROLOGUE = ('Continue', 'Entering this valley assures one of two fates.')
 
 # Each menu contains its real alternatives, including the second, fatal "Do nothing".
 # Expected choices stay independent of their order in the browser.
@@ -124,16 +125,18 @@ SETTINGS = {
 }
 
 
-def story_fixture(menus, meadow, late_option, result, hidden_first):
+def story_fixture(menus, meadow, late_option, result, hidden_first, *, retain_narrative_choices=False):
     return '''<html><head><style>
         label {display: block; margin: 0.5em 0}
         form:not(:has(:checked)) + button[data-choices-submit] {display: none}
         </style></head><body><script>
         const menus = __MENUS__, meadow = __MEADOW__, lateOption = __LATE_OPTION__;
         const hiddenFirst = __HIDDEN_FIRST__;
+        const retainNarrativeChoices = __RETAIN_CHOICES__;
         const result = __RESULT__;
         let scene = 0;
         function next() { scene++; draw(); }
+        function wrongControl() { window.captureChoice('Unexpected inactive control'); }
         function addChoice(form, text) {
             const id = 'choice-' + form.children.length;
             const input = document.createElement('input');
@@ -141,6 +144,19 @@ def story_fixture(menus, meadow, late_option, result, hidden_first):
             input.type = 'radio'; input.name = 'choice'; input.id = id; input.hidden = true;
             label.htmlFor = id; label.textContent = text;
             form.append(input, label);
+        }
+        function retainInactivePanels() {
+            document.body.insertAdjacentHTML('beforeend',
+                '<section style="visibility:hidden">' +
+                    '<button data-page-next onclick="wrongControl()">Continue</button>' +
+                    '<button type="button" onclick="wrongControl()">Back</button>' +
+                    '<form id="choices"></form>' +
+                    '<button data-choices-submit form="choices" onclick="wrongControl()">Next Scene</button>' +
+                '</section>' +
+                '<button data-page-next style="opacity:0" onclick="wrongControl()">Continue</button>');
+            const form = document.getElementById('choices');
+            const following = menus[scene + 1];
+            for (const text of Array.isArray(following) ? following : menus[scene - 1]) addChoice(form, text);
         }
         function draw() {
             if (scene === menus.length) {
@@ -155,8 +171,13 @@ def story_fixture(menus, meadow, late_option, result, hidden_first):
             const menu = menus[scene];
             if (typeof menu === 'string' || menu[0] === 'Continue') {
                 if (typeof menu === 'string') {
-                    document.body.innerHTML = '<p></p><a href="/play" onclick="event.preventDefault(); next()">Continue</a>';
+                    const onward = retainNarrativeChoices && scene === 0
+                        ? '<button data-page-back style="text-transform:uppercase" onclick="wrongControl()">Back</button>' +
+                          '<button data-page-next style="text-transform:uppercase" onclick="next()">Continue</button>'
+                        : '<a href="/play" onclick="event.preventDefault(); next()">Continue</a>';
+                    document.body.innerHTML = '<section><p></p>' + onward + '</section>';
                     document.querySelector('p').textContent = menu;
+                    if (retainNarrativeChoices) retainInactivePanels();
                 } else {
                     document.body.innerHTML = '<p>Walk for an hour and get pricked by a thorn.</p>' +
                         '<button type="button" data-page-next onclick="next()">Continue</button>';
@@ -186,6 +207,7 @@ def story_fixture(menus, meadow, late_option, result, hidden_first):
         </script></body></html>'''.replace('__MENUS__', json.dumps(menus)).replace(
             '__MEADOW__', str(meadow)).replace('__LATE_OPTION__', json.dumps(late_option)).replace(
             '__HIDDEN_FIRST__', json.dumps(hidden_first)).replace(
+            '__RETAIN_CHOICES__', json.dumps(retain_narrative_choices)).replace(
             '__RESULT__', json.dumps(result))
 
 
@@ -205,7 +227,7 @@ class BlueBrowserFlow(unittest.TestCase):
         self.addCleanup(environment.stop)
 
     def exercise(self, steps, result, meadow=-1, late_option=None, hidden_first=False, state=None,
-                 rechecking_open_menu=False):
+                 rechecking_open_menu=False, retain_narrative_choices=False):
         if state is None:
             state = {'accounts': {ACCOUNT: {}}, 'global_pause': False}
             begin_blue_round(state, [ACCOUNT])
@@ -222,7 +244,8 @@ class BlueBrowserFlow(unittest.TestCase):
             if path == '/archway':
                 body = f'<button type="submit" onclick="location.href=\'/play\'">{entry}</button>'
             elif path == '/play':
-                body = story_fixture([menu for _, menu in steps], meadow, late_option, result, hidden_first)
+                body = story_fixture([menu for _, menu in steps], meadow, late_option, result, hidden_first,
+                                     retain_narrative_choices=retain_narrative_choices)
             elif path == '/rotunda':
                 body = ('<section class="cooldown"><p id="cooldown-label">You can brave Threshing again in</p>'
                         f'<time data-countdown datetime="{deadline}">4 hours</time></section>'
@@ -373,12 +396,26 @@ class BlueBrowserFlow(unittest.TestCase):
             with self.assertRaises(BlueShadowReview):
                 blue_menu_snapshot(page, group, 'red_valley_bonding')
 
+    def test_unpainted_shadow_option_still_blocks_a_documented_continue(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        menus = [PROLOGUE[1], ENTRY_CHOICES[0][1]]
+        with patch.dict(os.environ, SETTINGS):
+            page.set_content(story_fixture(menus, -1, None, BLUE_SUCCESS, False, retain_narrative_choices=True))
+            page.evaluate("""() => addChoice(document.getElementById('choices'), 'Follow the shadow')""")
+            with self.assertRaises(BlueShadowReview) as raised:
+                continue_story_narrative(page, 'enter_threshing', PROLOGUE[1])
+        shadow_option = next(option for option in raised.exception.options if option['text'] == 'Follow the shadow')
+        self.assertFalse(shadow_option['painted'])
+        self.assertTrue(page.get_by_text(PROLOGUE[1], exact=True).is_visible())
+
     def test_screenshot_route_after_brown_sighting_confirms_orange_death(self):
-        prefix = ENTRY_CHOICES + BLUE_RECIPE_AFTER_BROWN + SCREENSHOT_VALLEY_CHOICES
+        prefix = [PROLOGUE, *ENTRY_CHOICES, *BLUE_RECIPE_AFTER_BROWN, *SCREENSHOT_VALLEY_CHOICES]
         orange = 'Approach the Orange Dragon'
         steps = prefix + [(orange, ['Approach the Brown Dragon', orange])] + ORANGE_CHOICES
         with patch('dragonbot.__main__.observe_blue_meadow', wraps=observe_blue_meadow) as observe:
-            state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=len(prefix))
+            state, selected, requests, error = self.exercise(steps, 'Incinerated', meadow=len(prefix),
+                                                             retain_narrative_choices=True)
         self.assertIsNone(error)
         observe.assert_called_once()
         self.assertEqual(selected, [choice for choice, _ in steps if choice != 'Continue'])
