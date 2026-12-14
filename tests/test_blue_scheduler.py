@@ -41,6 +41,37 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertEqual(review['answer'], 'retry')
         self.assertEqual(record['retry_at'], 3000)
 
+    def test_saved_orange_link_timeout_rechecks_once_and_respects_cooldown(self):
+        account = BLUE_ACCOUNTS[0]
+        state = {'accounts': {}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        reason = 'Failure while following the story route (TimeoutError)'
+        round_id = state['blue_round']['id']
+        attempt = {'id': 'orange', 'stage': 'orange_result', 'round_id': round_id,
+                   'accepted': [{'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}]}
+        rows = [{'tag': 'BUTTON', 'text': 'Continue', 'painted': False},
+                {'tag': 'BUTTON', 'text': 'BACK', 'painted': True},
+                {'tag': 'A', 'text': 'CONTINUE', 'painted': True}]
+        record = {'status': 'retry_wait', 'next_run': 3000, 'reason': reason, 'blue_attempt': attempt,
+                  'story_diagnostic': {'path': '/play', 'controls': rows}}
+        review = {'account': account, 'blue_round_id': round_id, 'reason': reason,
+                  'incident': {'attempt_id': 'orange', 'stage': 'orange_result'},
+                  'options': [], 'allowed': [], 'notice_count': 1, 'token': 'old',
+                  'retry_without_reply_at': 4000}
+        state['accounts'][account] = record
+        state['blue_review'] = review
+        with tempfile.TemporaryDirectory() as directory, patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+                patch('dragonbot.__main__.read_review_reply', return_value=None):
+            rows[0]['painted'] = True
+            poll_route_review(state, review, 1000)
+            self.assertNotIn('answer', review)
+            rows[0]['painted'] = False
+            poll_route_review(state, review, 1000)
+            self.assertEqual(review.pop('answer'), 'retry')
+            self.assertEqual(record['retry_at'], 3000)
+            poll_route_review(state, review, 1001)
+            self.assertNotIn('answer', review)
+
     def test_legacy_entry_narrative_review_retries_once_after_verifying_saved_menu(self):
         account = BLUE_ACCOUNTS[0]
         reason = ('Failure while following the story route '

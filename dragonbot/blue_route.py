@@ -309,6 +309,21 @@ def _meadow_choices_match(guide_labels, labels, mapping):
     return True
 
 
+def _close_directive(rule, label):
+    """Allow reordered wording and light modifiers when the other choices are known."""
+    if rule.label in _NEGATIVE_ACTIONS or _contradicts_action(rule.label, label):
+        return False
+    modifiers = {'and', 'now', 'then', 'just', 'carefully', 'steadily', 'very', 'slowly'}
+    actual = choice_wording(label).split()
+    for alternative in rule.alternatives:
+        expected = set(choice_wording(alternative).split())
+        # Keep every action and direction. Only extra modifiers may be discarded.
+        if (len(expected - modifiers) >= 2 and expected.issubset(actual)
+                and set(actual) - expected <= modifiers):
+            return True
+    return False
+
+
 def blue_guide_fallback(stage, labels, advisor=None, *, target='blue'):
     """Match a complete scene or ask the advisor to finish a known scene's mapping."""
     labels = tuple(labels)
@@ -326,6 +341,10 @@ def blue_guide_fallback(stage, labels, advisor=None, *, target='blue'):
         known = _known_guide_choices(choices, labels, wording, rule)
         if not known:
             continue
+        if (scene != 'meadow' and len(known) == len(labels) - 1 and target_index not in known):
+            remaining = (set(range(len(labels))) - set(known.values())).pop()
+            if _close_directive(rule, labels[remaining]):
+                known[target_index] = remaining
         if len(known) == len(labels):
             mapping = tuple(known[index] for index in range(len(labels)))
             if scene != 'meadow' or _meadow_choices_match(guide_labels, labels, mapping):

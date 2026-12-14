@@ -280,6 +280,16 @@ class BlueRouteTests(unittest.TestCase):
                 with self.assertRaises(StoryPositionError):
                     choose_blue(stage, labels)
 
+    def test_local_wording_match_requires_the_action_and_known_alternatives(self):
+        labels = ['Hold still', 'Very slowly move forward now', 'Seize chance to mount']
+        stage = 'blue_dragon_mount'
+        self.assertEqual(blue_guide_fallback(stage, labels, self.fail),
+                         (BlueChoice(labels[1], 'blue_result', 1), 'guide'))
+        self.assertTrue(recognized_blue_menu(stage, labels))
+        for other in ('Never move slowly forward', 'Move slowly backward', 'Move slowly forward or retreat'):
+            self.assertIsNone(blue_guide_fallback(stage, [labels[0], other, labels[2]])[0])
+        self.assertIsNone(blue_guide_fallback(stage, ['Wait here', *labels[1:]])[0])
+
     def test_guide_matches_paraphrases_in_complete_menus_without_an_api_call(self):
         cases = (
             ('first_sighting', ['Run', 'Look down and stay motionless', 'Lower eyes and face it'], 'brown_after_sighting', 1),

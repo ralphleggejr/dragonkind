@@ -1615,6 +1615,25 @@ def saved_blue_menu_now_recognized(state, review, record):
             or verified_blue_stage(attempt, review['options'], target=target) != stage)
 
 
+def saved_orange_timeout_can_retry(state, review, record):
+    reason = 'Failure while following the story route (TimeoutError)'
+    attempt = record.get('blue_attempt') or {}
+    diagnostic = record.get('story_diagnostic') or {}
+    round_id = state.get('blue_round', {}).get('id')
+    if (not round_id or review.get('blue_round_id') != round_id or attempt.get('round_id') != round_id
+            or review.get('reason') != reason or record.get('reason') != reason or 'stage' in review
+            or not attempt.get('id') or attempt.get('stage') != 'orange_result' or attempt.get('pending')
+            or review.get('incident', {}).get('attempt_id') != attempt['id']
+            or review.get('incident', {}).get('stage') != 'orange_result'
+            or attempt.get('orange_continue_rechecked') or record.get('death_screen_seen')
+            or not attempt.get('accepted') or attempt['accepted'][-1]['stage'] != 'orange_dragon_approach'
+            or diagnostic.get('path') != '/play'):
+        return False
+    rows = diagnostic.get('controls', ())
+    return (not any(row['tag'] == 'LABEL' for row in rows)
+            and [row['tag'] for row in rows if row['painted'] and normalized(row['text']) == 'continue'] == ['A'])
+
+
 def saved_blue_entry_can_retry(state, review, record):
     # The old narrative guard mistook the hidden entry menu for active choices.
     known_failure = ('Failure while following the story route '
@@ -1671,6 +1690,10 @@ def poll_route_review(state, review, now):
         if cursor is not None:
             review['reply_cursor'] = cursor
         message = f'Accepted the route review reply for {account}.'
+    elif saved_orange_timeout_can_retry(state, review, record):
+        record['blue_attempt']['orange_continue_rechecked'] = True
+        answer = 'retry'
+        message = f'Rechecking the Orange result for {account} after a Continue link timeout.'
     elif saved_blue_entry_can_retry(state, review, record):
         record['blue_attempt']['entry_narrative_rechecked'] = True
         answer = 'retry'
