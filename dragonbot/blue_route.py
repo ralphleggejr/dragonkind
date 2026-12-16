@@ -152,7 +152,8 @@ _TARGET_RULES = {'blue': _BLUE_RULES, 'brown': _BROWN_RULES}
 
 # Compare complete directives so actions like “advance” and “halt advance”
 # stay distinct even when the guide and live menu use different wording.
-_HOLD_BLUE_GAZE = r"(?:hold (?:blue(?: dragon)?'s|its) (?:glare|gaze)|maintain eye contact|keep eyes on (?:it|dragon))"
+_HOLD_BLUE_GAZE = (r"(?:hold (?:blue(?: dragon)?'s|dragon's|its) (?:glare|gaze)"
+                   r"|maintain eye contact|keep eyes on (?:it|dragon))")
 _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
     'Alone': r'(?:set out|go|enter)(?: valley)? (?:by yourself|on own|without (?:company|squadmates))',
     'Towards forest center': r'(?:(?:head|walk|go|continue) )?(?:to|toward|into) (?:middle|heart|center) of (?:forest|woods)',
@@ -175,7 +176,11 @@ _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
     'That was close': r'(?:that was (?:close call|narrow escape)|you (?:barely|narrowly) escaped)',
     'Hold glare and advance': rf'(?:{_HOLD_BLUE_GAZE}|keep staring) and (?:advance|move forward|step closer)',
     'Do nothing': r"(?:stay (?:right )?where you are and do nothing|(?:do not|don't) intervene|take no action)",
-    'Hold glare and watch': rf'{_HOLD_BLUE_GAZE} and (?:watch|observe|wait and watch)',
+    'Hold glare and watch': (
+        rf'{_HOLD_BLUE_GAZE} and (?:watch|observe|wait and watch)'
+        r'(?: (?:as|while) (?:it|dragon|blue(?: dragon)?) crushes cadet(?: to death)?)?'),
+    'Help the cadet': r'(?:show|prove|demonstrate) honou?r by helping cadet',
+    'Lower your eyes': r"(?:lower (?:eyes|gaze)|look down|avert gaze) for cadet's dignity",
     'Straighten your spine': r'(?:stand up straight|stand tall|straighten (?:up|back|posture))',
     'Launch yourself right': r'(?:leap|jump|spring|dive|throw yourself) (?:to )?(?:right|right side)',
     'Move slowly forward': r'(?:take (?:careful|slow|cautious) step forward|(?:step|walk|move) forward (?:cautiously|slowly|carefully))',
@@ -203,7 +208,8 @@ _OPPOSITES = {
     'Lower eyes in respect': re.compile(r'\b(?:retreat|withdraw|back away|flee|run|hide|duck|charge|approach)\b'),
     'Lower eyes and hold still': re.compile(r'\b(?:retreat|withdraw|back away|flee|run|face|charge|approach)\b'),
     'Hold glare and advance': re.compile(rf'\b(?:{_BREAK_GAZE}|halt|watch|observe)\b'),
-    'Hold glare and watch': re.compile(rf'\b(?:{_BREAK_GAZE}|advance|move forward|step closer)\b'),
+    'Hold glare and watch': re.compile(
+        rf'\b(?:{_BREAK_GAZE}|advance|move forward|step closer|help(?:ing)?|intervene|rescue)\b'),
     'Move slowly forward': re.compile(r'\b(?:quickly|fast|rush|charge|backward|backwards)\b'),
     'Launch yourself right': re.compile(r'\bleft\b'),
     'Is not your dragon, leave': re.compile(r"\b(?:(?:start|begin) bonding|(?:keep|continue) approaching|"

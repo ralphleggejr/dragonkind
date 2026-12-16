@@ -1753,16 +1753,25 @@
         {
           "label": "Lower your eyes",
           "outcome": "Incinerated",
+          "aliases": [
+            "Lower your eyes for the cadet’s dignity"
+          ],
           "notes": "PDF annotation: ?%. The outcome is italicized in the chart."
         },
         {
           "label": "Help the cadet",
           "outcome": "Incinerated",
+          "aliases": [
+            "Show your honor by helping the cadet"
+          ],
           "notes": "PDF annotation: 0%."
         },
         {
           "label": "Hold glare and watch",
           "next": "blue_dragon_watch_response",
+          "aliases": [
+            "Hold the dragon’s glare and watch as it crushes the cadet to death"
+          ],
           "notes": "PDF annotation: 80%."
         }
       ]

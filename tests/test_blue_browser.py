@@ -376,14 +376,23 @@ class BlueBrowserFlow(unittest.TestCase):
     def test_saved_blue_approach_review_rechecks_and_resumes_with_reordered_choices(self):
         labels = ['HOLD THE BLUE’S GLARE AND ADVANCE', 'HALT YOUR APPROACH AND LOWER YOUR EYES',
                   'KEEP MOVING FORWARD WITH YOUR EYES LOWERED']
-        state = self.saved_blue_story('blue_dragon_approach')
+        self.assert_saved_blue_review_resumes('blue_dragon_approach', labels, 'Hold glare and advance', BLUE_CHOICES[2:])
+
+    def test_saved_blue_watch_review_rechecks_and_resumes_with_reordered_choices(self):
+        labels = ['HOLD THE DRAGON’S GLARE AND WATCH AS IT CRUSHES THE CADET TO DEATH',
+                  'SHOW YOUR HONOR BY HELPING THE CADET', 'LOWER YOUR EYES FOR THE CADET’S DIGNITY']
+        self.assert_saved_blue_review_resumes('blue_dragon_advance_response', labels, 'Hold glare and watch',
+                                              BLUE_CHOICES[4:])
+
+    def assert_saved_blue_review_resumes(self, stage, labels, expected, remaining_steps):
+        state = self.saved_blue_story(stage)
         record = state['accounts'][ACCOUNT]
         record.update(status='retry_wait', retry_attempts=15, next_run=900, retry_at=15400)
         review = state['blue_review'] = {
             'account': ACCOUNT, 'blue_round_id': state['blue_round']['id'], 'attempt_id': 'saved-attempt',
-            'stage': 'blue_dragon_approach', 'target': 'blue', 'expected': ['Hold glare and advance'],
+            'stage': stage, 'target': 'blue', 'expected': [expected],
             'reason': 'Failure while following the story route (ChoiceReviewRequired; '
-                      'Expected one Blue route option at blue dragon approach, found 0)',
+                      f'Expected one Blue route option at {stage.replace("_", " ")}, found 0)',
             'options': labels, 'allowed': [], 'notice_count': 1, 'token': 'old-review', 'retry_without_reply_at': 4600,
         }
         with tempfile.TemporaryDirectory() as directory, \
@@ -392,7 +401,7 @@ class BlueBrowserFlow(unittest.TestCase):
             poll_route_review(state, review, 1000)
         self.assertEqual(review.get('answer'), 'retry')
         self.assertEqual(record['retry_at'], 1000)
-        steps = [(labels[0], list(reversed(labels))), *BLUE_CHOICES[2:]]
+        steps = [(labels[0], list(reversed(labels))), *remaining_steps]
         state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, state=state)
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps])

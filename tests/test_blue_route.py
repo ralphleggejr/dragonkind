@@ -123,10 +123,35 @@ class BlueRouteTests(unittest.TestCase):
              ['Halt your approach and lower your eyes', 'Keep moving forward with your eyes lowered'], 'blue_dragon_cadet'),
             ('blue_dragon_advance_response', 'Hold the Blue’s glare and watch',
              ['Help the cadet', 'Lower your eyes'], 'blue_dragon_watch_response'),
+            ('blue_dragon_advance_response', "Hold the dragon's gaze and watch while it crushes the cadet",
+             ['Prove your honour by helping the cadet', 'Lower your gaze for the cadet’s dignity'],
+             'blue_dragon_watch_response'),
         ):
             with self.subTest(stage=stage):
                 labels = [others[0], action, others[1]]
                 self.assertEqual(blue_guide_fallback(stage, labels), (BlueChoice(action, next_stage, 1), 'guide'))
+
+    def test_live_blue_watch_menu_separates_watching_from_helping_or_looking_away(self):
+        stage = 'blue_dragon_advance_response'
+        watch = "Hold the dragon's glare and watch as it crushes the cadet to death."
+        help_cadet = 'Show your honor by helping the cadet'
+        lower = 'Lower your eyes for the cadet’s dignity'
+        menu = [lower, watch, help_cadet]
+        self.assertEqual(choose_blue(stage, menu), BlueChoice(watch, 'blue_dragon_watch_response', 1))
+        self.assertTrue(recognized_blue_menu(stage, menu))
+        self.assertFalse(recognized_blue_menu(stage, menu[:2]))
+        self.assertFalse(recognized_blue_menu(stage, menu, target='brown'))
+        for invalid in ([watch, 'Hold glare and watch', lower], [watch, help_cadet, 'Follow the shadow']):
+            self.assertFalse(recognized_blue_menu(stage, invalid))
+            with self.assertRaises(StoryPositionError):
+                choose_blue(stage, invalid)
+        for conflict in ('Hold the dragon’s glare and advance', 'Do not hold the dragon’s glare and watch',
+                         'Hold the dragon’s glare and watch, then help the cadet', 'Watch with your eyes lowered'):
+            with self.subTest(conflict=conflict):
+                menu = [lower, help_cadet, conflict]
+                self.assertFalse(recognized_blue_menu(stage, menu))
+                self.assertEqual(blue_review_candidates(stage, menu), [])
+                self.assertEqual(blue_guide_fallback(stage, menu, lambda *_: (0, 1, 2)), (None, 'openai'))
 
     def test_brown_target_can_take_the_documented_crossover_at_blue_confirmation(self):
         stage = 'blue_dragon_bonding'
