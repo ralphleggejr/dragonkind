@@ -1707,16 +1707,25 @@
         {
           "label": "Hold glare and advance",
           "next": "blue_dragon_cadet",
+          "aliases": [
+            "Hold the Blue’s glare and advance"
+          ],
           "notes": "PDF annotation: 80%."
         },
         {
           "label": "Lower gaze, halt advance",
           "outcome": "Incinerated",
+          "aliases": [
+            "Halt your approach and lower your eyes"
+          ],
           "notes": "PDF annotation: 0%."
         },
         {
           "label": "Lower gaze, advance",
           "outcome": "Incinerated",
+          "aliases": [
+            "Keep moving forward with your eyes lowered"
+          ],
           "notes": "PDF annotation: 0%."
         }
       ]

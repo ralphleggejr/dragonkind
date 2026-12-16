@@ -95,6 +95,39 @@ class BlueRouteTests(unittest.TestCase):
             labels[1] = refusal
             self.assertIsNone(blue_guide_fallback(stage, labels)[0])
 
+    def test_blue_approach_distinguishes_advancing_with_eyes_lowered(self):
+        stage = 'blue_dragon_approach'
+        advance = "Hold the Blue's glare and advance!"
+        halt = 'Halt your approach and lower your eyes'
+        lowered = 'Keep moving forward with your eyes lowered'
+        labels = [lowered, halt, advance]
+        self.assertEqual(choose_blue(stage, labels), BlueChoice(advance, 'blue_dragon_cadet', 2))
+        self.assertTrue(recognized_blue_menu(stage, labels))
+        self.assertFalse(recognized_blue_menu(stage, [lowered, advance]))
+        for menu in ([lowered, advance, 'Hold glare and advance'], [advance, halt, 'Follow the shadow']):
+            with self.subTest(menu=menu):
+                self.assertFalse(recognized_blue_menu(stage, menu))
+                with self.assertRaises(StoryPositionError):
+                    choose_blue(stage, menu)
+        for conflict in ('Hold the Blue’s glare and watch', 'Do not hold the Blue’s glare and advance',
+                         'Move forward with your eyes lowered'):
+            with self.subTest(conflict=conflict):
+                menu = [conflict, halt, lowered]
+                self.assertFalse(recognized_blue_menu(stage, menu))
+                self.assertEqual(blue_review_candidates(stage, menu), [])
+                self.assertEqual(blue_guide_fallback(stage, menu, lambda *_: (0, 1, 2)), (None, 'openai'))
+
+    def test_blue_gaze_paraphrases_preserve_the_action_without_an_advisor(self):
+        for stage, action, others, next_stage in (
+            ('blue_dragon_approach', 'Hold the Blue Dragon’s gaze and step closer',
+             ['Halt your approach and lower your eyes', 'Keep moving forward with your eyes lowered'], 'blue_dragon_cadet'),
+            ('blue_dragon_advance_response', 'Hold the Blue’s glare and watch',
+             ['Help the cadet', 'Lower your eyes'], 'blue_dragon_watch_response'),
+        ):
+            with self.subTest(stage=stage):
+                labels = [others[0], action, others[1]]
+                self.assertEqual(blue_guide_fallback(stage, labels), (BlueChoice(action, next_stage, 1), 'guide'))
+
     def test_brown_target_can_take_the_documented_crossover_at_blue_confirmation(self):
         stage = 'blue_dragon_bonding'
         labels = ['Change to Orange', 'Change to Brown', 'Absolutely, Blue Dragon']

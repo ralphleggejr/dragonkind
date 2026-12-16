@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 from dragonbot.__main__ import (BlueShadowReview, blue_menu_snapshot, configure_page, continue_story_narrative,
-                               follow_blue_route, observe_blue_meadow, report_play_failure, story_control_snapshot,
-                               tree_choice_group)
+                               follow_blue_route, observe_blue_meadow, poll_route_review, report_play_failure,
+                               story_control_snapshot, tree_choice_group)
 from dragonbot.blue_report import begin_blue_round, record_blue_result
 from dragonbot.core import StoryPositionError
 
@@ -372,6 +372,33 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps])
         self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+
+    def test_saved_blue_approach_review_rechecks_and_resumes_with_reordered_choices(self):
+        labels = ['HOLD THE BLUE’S GLARE AND ADVANCE', 'HALT YOUR APPROACH AND LOWER YOUR EYES',
+                  'KEEP MOVING FORWARD WITH YOUR EYES LOWERED']
+        state = self.saved_blue_story('blue_dragon_approach')
+        record = state['accounts'][ACCOUNT]
+        record.update(status='retry_wait', retry_attempts=15, next_run=900, retry_at=15400)
+        review = state['blue_review'] = {
+            'account': ACCOUNT, 'blue_round_id': state['blue_round']['id'], 'attempt_id': 'saved-attempt',
+            'stage': 'blue_dragon_approach', 'target': 'blue', 'expected': ['Hold glare and advance'],
+            'reason': 'Failure while following the story route (ChoiceReviewRequired; '
+                      'Expected one Blue route option at blue dragon approach, found 0)',
+            'options': labels, 'allowed': [], 'notice_count': 1, 'token': 'old-review', 'retry_without_reply_at': 4600,
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.read_review_reply', return_value=None):
+            poll_route_review(state, review, 1000)
+        self.assertEqual(review.get('answer'), 'retry')
+        self.assertEqual(record['retry_at'], 1000)
+        steps = [(labels[0], list(reversed(labels))), *BLUE_CHOICES[2:]]
+        state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, state=state)
+        self.assertIsNone(error)
+        self.assertEqual(selected, [choice for choice, _ in steps])
+        self.assertNotIn('blue_review', state)
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['outcome'], 'blue_bond')
+        self.assertEqual(state['blue_round']['results'][ACCOUNT]['attempt_id'], 'saved-attempt')
 
     def test_saved_blue_confirmation_can_cross_over_to_brown(self):
         steps = [('Change to Brown', BLUE_CHOICES[0][1]), *BROWN_CHOICES]
