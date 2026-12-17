@@ -71,7 +71,9 @@ bash scripts/service-mac.sh restart
 
 ### Blue Dragon mode
 
-The checked-in configuration runs for `10249southlawncir@gmail.com`, `ralphlegge.code@gmail.com`, and `leggefamilyco@gmail.com`, with a goal of two Blue bonds and one Brown bond. The first two accounts with verified Blue bonds retire. The remaining account switches to Brown as soon as both Blue results are saved, even within the same round. Existing verified Blue bonds count toward this goal.
+The active Blue rotation includes `ralphlegge.code@gmail.com` and `leggefamilyco@gmail.com`. The owner confirmed one Blue bond manually. Both active accounts pursue the second Blue bond. Once either succeeds, that account retires and the remaining account targets Brown, even within the same round.
+
+On startup the runner reads `manual_blue_bonds` from `route.json`. It archives the completed account’s saved attempt, clears its pending Blue review and retry, and counts the bond once toward the two-Blue goal. The other accounts keep their cooldowns and round progress. Manual confirmations are stored separately from site evidence. The nine-account checklist remains available in checklist mode.
 
 The runner follows the forest-center route, continues into the valley, and declines the Red to reach the Meadow. In a Blue attempt with a Brown first sighting, it lowers its eyes and holds still, investigates the scream, helps the squadmate, pauses to assess, engages the smaller cadet, ends the lives of the bullies, and walks farther into the forest. At the Meadow it takes Blue if available and watches a recognized Brown-and-Orange menu for up to 60 seconds. If Blue stays absent, it chooses **Approach the Orange Dragon → Absolutely. I have a feeling this is my dragon → Run. This was a mistake.** It continues through the observed incineration scene and verifies the terminal result and site cooldown.
 
@@ -89,11 +91,13 @@ The runner recognizes the Orange terminal notice “Brush off the burn, read up 
 
 A saved timeout after “Run. This was a mistake” with a single visible Continue link and no choices gets one automatic recheck. If the service restarts or Playwright loses the page after the runner has saved the Orange choice (`orange_result`), the runner keeps the normal account retry and lets other eligible accounts continue. This also applies to a matching unanswered review saved before the update. The first retry is normally five minutes after the interruption, or later if a site cooldown applies. A fresh login checks the cooldown and story state. Closing the browser alone never counts as a result. A repeated closure on the same attempt or an unconfirmed submission still goes to review.
 
+When resuming a saved attempt, losing the browser after login while waiting for the story or cooldown panel allows one scheduled retry without blocking other accounts. A repeated closure or an unconfirmed choice still goes to review.
+
 The round checklist email lists choices made with the wording fallback and any unresolved OpenAI lookups. Ambiguous menus and unresolved advice open a review email with a one-hour retry. If a retry reaches the same unresolved scene and menu, reply to the original email. The runner keeps that review open across retries. Shadow options pause the account for manual review.
 
-To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on one of the three accounts can finish before its first Blue run when the runner can verify its progress.
+To resume the nine-account checklist, set `DRAGONKIND_MODE=checklist` in `.env` and restart the service. An open Blue story must finish in Blue mode. A saved checklist story on an active account can finish before its first Blue run when the runner can verify its progress.
 
-The configured Blue handoff archives the previously acknowledged checklist Shadow pauses once for all nine accounts. The active Blue roster stays at three accounts. Saved cooldowns and checklist credits carry over, and a Shadow choice still present on the site triggers a new pause when the runner sees it.
+The configured Blue handoff archives the previously acknowledged checklist Shadow pauses once for all nine accounts. Saved cooldowns and checklist credits carry over, and a Shadow choice still present on the site triggers a new pause when the runner sees it.
 
 ### Nine-account verification replay
 

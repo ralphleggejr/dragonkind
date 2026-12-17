@@ -85,6 +85,54 @@ class BlueReport(unittest.TestCase):
         self.assertFalse(self.report())
         self.notify.assert_called_once()
 
+    def test_manual_blue_counts_once_and_keeps_peer_progress_across_restarts(self):
+        manual, first, second = ACCOUNTS
+        self.assertTrue(self.result(first))
+        current = self.state['blue_round']
+        peer_result = deepcopy(current['results'][first])
+        peer_review = {'account': second, 'blue_round_id': current['id']}
+        self.state['blue_review'] = peer_review
+        self.state['blue_round_history'] = [{'id': 'prior-round'}]
+        self.assertTrue(begin_blue_round(self.state, [first, second], manual_blue_bonds=[manual]))
+        self.assertFalse(begin_blue_round(self.state, [first, second], manual_blue_bonds=[manual]))
+        self.assertEqual(self.state['blue_review'], peer_review)
+        self.assertEqual(self.state['blue_round_history'], [{'id': 'prior-round'}])
+        self.assertEqual(current['results'], {first: peer_result})
+        self.assertEqual(blue_pending_accounts(self.state), [second])
+        self.assertEqual(blue_target(self.state, second), 'blue')
+        self.assertFalse(self.result(manual, 'blue_bond'))
+        self.state.pop('blue_review')
+        self.assertTrue(self.result(second))
+        self.assertTrue(self.report())
+        self.assertIn('Blue 1/2', self.notify.call_args.args[1])
+        self.assertNotIn(manual, self.notify.call_args.args[1])
+        self.state = load_state(self.path)
+        self.assertFalse(begin_blue_round(self.state, [first, second], manual_blue_bonds=[manual]))
+        self.assertEqual(blue_pending_accounts(self.state), [first, second])
+        self.assertTrue(self.result(first, 'blue_bond'))
+        self.assertEqual(blue_target(self.state, second), 'brown')
+        self.assertTrue(self.result(second, 'brown_bond'))
+        self.assertTrue(self.report())
+        self.assertIn('Blue 2/2', self.notify.call_args.args[1])
+        self.assertEqual(set(self.state['blue_bonds']), {first})
+        self.assertFalse(begin_blue_round(self.state, [first, second], manual_blue_bonds=[manual]))
+        self.assertEqual(blue_pending_accounts(self.state), [])
+
+    def test_start_with_manual_blue_allows_only_the_named_roster_change(self):
+        manual, first, second = ACCOUNTS
+        before = deepcopy(self.state)
+        with self.assertRaises(RuntimeError):
+            begin_blue_round(self.state, [second], manual_blue_bonds=[manual])
+        with self.assertRaises(RuntimeError):
+            begin_blue_round(self.state, ACCOUNTS, manual_blue_bonds=[manual])
+        self.assertEqual(self.state, before)
+        state = {'accounts': {}}
+        self.assertTrue(begin_blue_round(state, [first, second], manual_blue_bonds=[manual]))
+        self.assertEqual(blue_pending_accounts(state), [first, second])
+        self.assertEqual(blue_target(state, first), 'blue')
+        self.assertTrue(record_blue_result(state, second, 'blue_bond', 'new', BOND_EVIDENCE))
+        self.assertEqual(blue_target(state, first), 'brown')
+
     def test_failed_delivery_persists_results_and_retries_after_restart(self):
         event = {'account': ACCOUNTS[0], 'stage': 'meadow', 'source': 'openai', 'status': 'unresolved'}
         self.assertTrue(record_blue_guide_event(self.state, **event))

@@ -51,6 +51,7 @@ BOND_RESULTS = {color: re.compile(
 ) for color, name in {'blue': '(?:navy )?blue', 'brown': 'brown'}.items()}
 BOND_STATUSES = {'blue_bond': 'blue_bonded', 'brown_bond': 'brown_bonded'}
 INTERRUPTED_RUN = 'Interrupted run; retry after checking the site'
+POST_LOGIN_PHASE = 'checking the story start or cooldown panel'
 REQUIRED = ['MAIL_USER', 'MAIL_PASSWORD', 'EMAIL_SELECTOR', 'EMAIL_SUBMIT_SELECTOR',
             'MFA_SELECTOR', 'AUTH_READY_SELECTOR', 'CHOICES_SELECTOR', 'CHOICE_SUBMIT_SELECTOR', 'DEATH_SELECTOR',
             'SIGN_OUT_SELECTOR', 'MFA_ORIGINAL_SENDER', 'COOLDOWN_SELECTOR']
@@ -107,6 +108,9 @@ def configuration():
         accounts = route.get('blue_accounts', [])
         if not accounts or len(set(accounts)) != len(accounts) or not set(accounts) <= set(route['accounts']):
             raise RuntimeError('Blue mode requires a distinct list of accounts from route.json')
+        manual = route.get('manual_blue_bonds', [])
+        if not isinstance(manual, list) or not set(manual) <= set(route['accounts']) - set(accounts):
+            raise RuntimeError('Manual Blue bonds must be configured accounts outside the active Blue list')
         if route.get('release_saved_checklist_shadows') is True:
             route['shadow_release_accounts'] = route['accounts']
         route.update(accounts=accounts, blue_mode=True)
@@ -1642,39 +1646,52 @@ def saved_blue_menu_now_recognized(state, review, record):
             or verified_blue_stage(attempt, review['options'], target=target) != stage)
 
 
-def matches_orange_result_review(state, review, record):
+def matches_saved_attempt_failure(state, review, record):
     attempt = record.get('blue_attempt') or {}
     incident = review.get('incident') or {}
     round_id = state.get('blue_round', {}).get('id')
     return bool(round_id and review.get('blue_round_id') == attempt.get('round_id') == round_id
                 and 'stage' not in review and review.get('reason') == record.get('reason')
                 and attempt.get('id') and incident.get('attempt_id') == attempt['id']
-                and incident.get('stage') == attempt.get('stage') == 'orange_result'
-                and not attempt.get('pending') and attempt.get('accepted')
+                and attempt.get('stage') and incident.get('stage') == attempt['stage']
+                and not attempt.get('pending'))
+
+
+def matches_orange_result_review(state, review, record):
+    attempt = record.get('blue_attempt') or {}
+    return bool(matches_saved_attempt_failure(state, review, record)
+                and attempt['stage'] == 'orange_result' and attempt.get('accepted')
                 and attempt['accepted'][-1]['stage'] == 'orange_dragon_approach')
 
 
-def release_closed_orange_review(state):
+def release_lost_session_review(state):
     """Keep the scheduled account retry, without holding the rotation for a lost page."""
     review = state['blue_review']
     account = review['account']
     record = state['accounts'][account]
-    # A restart while waiting for the retry notice also closes the active page.
-    interrupted = review.get('reason') == INTERRUPTED_RUN
-    closed = (review.get('reason') == 'Failure while following the story route (TargetClosedError)'
-              and (record.get('story_diagnostic') or {}).get('available') is False)
-    if (not (closed or interrupted)
-            or review.get('answer') is not None or state.get('global_pause') or protected_pause(record)
-            or record.get('status') != 'retry_wait' or 'retry_at' not in record
-            or not matches_orange_result_review(state, review, record)
-            or record['blue_attempt'].get('orange_session_retried')):
+    if (review.get('answer') is not None or state.get('global_pause') or protected_pause(record)
+            or record.get('status') != 'retry_wait' or 'retry_at' not in record):
         return False
-    record['blue_attempt']['orange_session_retried'] = True
+    interrupted = review.get('reason') == INTERRUPTED_RUN
+    closed_in_story = (review.get('reason') == 'Failure while following the story route (TargetClosedError)'
+                       and (record.get('story_diagnostic') or {}).get('available') is False)
+    if (review.get('reason') == f'Failure while {POST_LOGIN_PHASE} (TargetClosedError)'
+            and (record.get('login_diagnostic') or {}).get('available') is False
+            and matches_saved_attempt_failure(state, review, record)
+            and not review['incident'].get('options') and not review.get('options')):
+        flag, page_name = 'post_login_session_retried', 'post-login'
+    elif (interrupted or closed_in_story) and matches_orange_result_review(state, review, record):
+        flag, page_name = 'orange_session_retried', 'Orange result'
+    else:
+        return False
+    if record['blue_attempt'].get(flag):
+        return False
+    record['blue_attempt'][flag] = True
     state.pop('blue_review')
     save_state(STATE, state)
     deadline = datetime.fromtimestamp(account_deadline(record)).astimezone().isoformat()
     cause = 'interrupted run' if interrupted else 'TargetClosedError'
-    print(f'Lost the Orange result page for {account} ({cause}). '
+    print(f'Lost the {page_name} page for {account} ({cause}). '
           f'Fresh login scheduled for {deadline}. Other accounts can continue.', flush=True)
     return True
 
@@ -1805,7 +1822,7 @@ def handle_account_failure(state, account, reason, page=None, details=None, conf
             send_route_review(state, existing, now)
             return
         state[key] = review
-        if blue_mode and release_closed_orange_review(state):
+        if blue_mode and release_lost_session_review(state):
             return
         attachment = save_failure_screenshot(page, account, preserve_animations=True)
         if attachment:
@@ -1999,7 +2016,7 @@ def play(browser, route, state, account, restart_browser=None):
         phase = 'completing login'
         login_status = complete_mfa(page, code, allow_existing_session=True, progress=login_progress)
         print(f'Login confirmed ({login_status}) for {account}.', flush=True)
-        phase = 'checking the story start or cooldown panel'
+        phase = POST_LOGIN_PHASE
         if not account_ready_for_story(page, route, state, account, login_status):
             return
         previous_cooldown = record.pop('cooldown_confirmation', None)
@@ -2105,9 +2122,11 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
     active_accounts = route['accounts']
     blue_mode = route.get('blue_mode', False)
     key = review_key(blue_mode)
-    if blue_mode and begin_blue_round(state, active_accounts):
+    if blue_mode and begin_blue_round(state, active_accounts, manual_blue_bonds=route.get('manual_blue_bonds', [])):
         save_state(STATE, state)
         print('Starting the Blue Dragon route for the configured group.', flush=True)
+        if state.get('manual_blue_bonds'):
+            print(f"Owner-confirmed Blue bonds: {len(state['manual_blue_bonds'])}. Those accounts are retired.", flush=True)
     release_accounts = route.get('shadow_release_accounts')
     if blue_mode and release_accounts and release_saved_checklist_shadows(state, release_accounts):
         save_state(STATE, state)
@@ -2154,7 +2173,7 @@ def run_scheduler(headless=True, retry_rejected=False, resume_stories=False):
             state.pop(key)
             save_state(STATE, state)
             review = None
-        if blue_mode and review and release_closed_orange_review(state):
+        if blue_mode and review and release_lost_session_review(state):
             review = None
         if review:
             poll_route_review(state, review, now)

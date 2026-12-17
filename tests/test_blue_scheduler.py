@@ -19,15 +19,24 @@ BLUE_ACCOUNTS = ['10249southlawncir@gmail.com', 'ralphlegge.code@gmail.com', 'le
 
 class BlueSchedulerTests(unittest.TestCase):
     def test_saved_closed_orange_session_releases_rotation_and_preserves_deadlines(self):
+        self.check_saved_session_retry('orange_result', 'orange_dragon_approach', 'Run. This was a mistake',
+                                       'following the story route', 'story_diagnostic')
+
+    def test_saved_post_login_closure_releases_rotation_and_preserves_deadlines(self):
+        self.check_saved_session_retry('blue_dragon_watch_response', 'blue_dragon_advance_response',
+                                       'Hold glare and watch', 'checking the story start or cooldown panel',
+                                       'login_diagnostic')
+
+    def check_saved_session_retry(self, stage, prior_stage, label, phase, diagnostic):
         waiting, closed, ready = BLUE_ACCOUNTS
         state = {'accounts': {waiting: {'status': 'cooldown', 'next_run': 5000},
                               ready: {'status': 'cooldown', 'next_run': 900}}, 'global_pause': False}
         begin_blue_round(state, BLUE_ACCOUNTS)
-        reason = 'Failure while following the story route (TargetClosedError)'
-        attempt = {'id': 'orange', 'round_id': state['blue_round']['id'], 'stage': 'orange_result',
-                   'accepted': [{'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}]}
+        reason = f'Failure while {phase} (TargetClosedError)'
+        attempt = {'id': 'saved', 'round_id': state['blue_round']['id'], 'stage': stage,
+                   'accepted': [{'stage': prior_stage, 'label': label}]}
         state['accounts'][closed] = {'status': 'retry_wait', 'reason': reason, 'blue_attempt': attempt,
-                                     'story_diagnostic': {'available': False}, 'retry_attempts': 1,
+                                     diagnostic: {'available': False}, 'retry_attempts': 1,
                                      'retry_at': 1300, 'next_run': 1500}
         state['blue_review'] = new_review(state, closed, reason, '', None, 4600, blue_mode=True)
         state['blue_review']['notice_count'] = 1
@@ -76,6 +85,27 @@ class BlueSchedulerTests(unittest.TestCase):
             notify.assert_called_once()
         self.assertEqual(state['blue_review']['account'], account)
         self.assertIn('pending', attempt)
+
+    def test_post_login_retry_requires_a_lost_page_and_no_pending_submission(self):
+        account = BLUE_ACCOUNTS[1]
+        for error, diagnostic, pending in (
+            ('TimeoutError', {'available': False}, False),
+            ('TargetClosedError', {'path': '/rotunda'}, False),
+            ('TargetClosedError', {'available': False}, True),
+        ):
+            with self.subTest(error=error, diagnostic=diagnostic, pending=pending):
+                state = {'accounts': {}, 'global_pause': False}
+                begin_blue_round(state, [account])
+                attempt = {'id': 'saved', 'stage': 'blue_dragon_watch_response', 'round_id': state['blue_round']['id']}
+                if pending:
+                    attempt['pending'] = {'stage': attempt['stage'], 'options': ['speak first', 'do nothing']}
+                state['accounts'][account] = {'blue_attempt': attempt, 'login_diagnostic': diagnostic}
+                reason = f'Failure while checking the story start or cooldown panel ({error})'
+                with patch('dragonbot.__main__.save_state'), patch('dragonbot.__main__.notify') as notify:
+                    handle_account_failure(state, account, reason, blue_mode=True)
+                notify.assert_called_once()
+                self.assertEqual(state['blue_review']['reason'], reason)
+                self.assertNotIn('post_login_session_retried', attempt)
 
     def test_restart_while_waiting_for_orange_death_keeps_the_normal_retry(self):
         account = BLUE_ACCOUNTS[2]
@@ -203,12 +233,62 @@ class BlueSchedulerTests(unittest.TestCase):
         with patch.dict(os.environ, settings, clear=True):
             blue = configuration()
             self.assertTrue(blue['blue_mode'])
-            self.assertEqual(blue['accounts'], BLUE_ACCOUNTS)
+            self.assertEqual(blue['accounts'], BLUE_ACCOUNTS[1:])
+            self.assertEqual(blue['manual_blue_bonds'], BLUE_ACCOUNTS[:1])
             self.assertEqual(len(blue['shadow_release_accounts']), 9)
             with patch.dict(os.environ, {'DRAGONKIND_MODE': 'checklist'}):
                 checklist = configuration()
         self.assertNotIn('blue_mode', checklist)
         self.assertEqual(len(checklist['accounts']), 9)
+        self.assertIn(BLUE_ACCOUNTS[0], checklist['accounts'])
+
+    def test_upgrade_retires_manual_blue_before_rechecking_closed_login(self):
+        retired, ready, waiting = BLUE_ACCOUNTS
+        reason = 'Failure while checking the story start or cooldown panel (TargetClosedError)'
+        state = {'accounts': {ready: {'status': 'cooldown', 'next_run': 900},
+                              waiting: {'status': 'cooldown', 'next_run': 2000}}, 'global_pause': False}
+        begin_blue_round(state, BLUE_ACCOUNTS)
+        round_id = state['blue_round']['id']
+        state['blue_round']['number'] = 11
+        attempt = {'id': 'saved', 'round_id': round_id, 'stage': 'blue_dragon_watch_response',
+                   'accepted': [{'stage': 'blue_dragon_advance_response', 'label': 'Hold glare and watch'}]}
+        state['accounts'][retired] = {'status': 'retry_wait', 'blue_attempt': attempt, 'retry_at': 600,
+                                      'retry_attempts': 2, 'reason': reason, 'login_diagnostic': {'available': False}}
+        state['blue_review'] = new_review(state, retired, reason, '', None, 4600, blue_mode=True)
+        state['blue_review']['notice_count'] = 1
+        played = []
+
+        def run_one(engine, route, saved, account, headless):
+            played.append((account, blue_target(saved, account)))
+            saved['accounts'][account].update(status='cooldown', next_run=6000)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            path.write_text(json.dumps(state))
+            with patch.dict(os.environ, dict.fromkeys(REQUIRED, 'test'), clear=True), \
+                 patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.time.time', return_value=1000), \
+                 patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
+                 patch('playwright.sync_api.sync_playwright'), \
+                 patch('dragonbot.__main__.run_account', side_effect=run_one), \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None) as read_reply, \
+                 patch('dragonbot.__main__.notify') as notify:
+                for _ in range(2):
+                    with self.assertRaises(StopIteration):
+                        run_scheduler()
+                read_reply.assert_not_called()
+                notify.assert_not_called()
+            saved = load_state(path)
+        self.assertEqual(played, [(ready, 'blue')])
+        self.assertNotIn('blue_review', saved)
+        self.assertEqual(saved['blue_round']['accounts'], [ready, waiting])
+        self.assertEqual(saved['blue_round']['number'], 11)
+        self.assertEqual(saved['blue_round']['id'], round_id)
+        self.assertEqual(saved['accounts'][waiting], state['accounts'][waiting])
+        self.assertEqual(saved['accounts'][retired]['status'], 'blue_bonded')
+        self.assertNotIn('blue_attempt', saved['accounts'][retired])
+        self.assertNotIn('retry_at', saved['accounts'][retired])
+        self.assertEqual(saved['manual_blue_bonds'][retired]['prior_attempt'], attempt)
 
     def test_scheduler_reports_an_unsuccessful_round_for_exactly_the_three_accounts(self):
         checklist_accounts = json.loads(Path('route.json').read_text())['accounts']

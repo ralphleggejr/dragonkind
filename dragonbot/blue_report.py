@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from .core import save_state
 from .replay_report import cooldown_dates
+from .retries import clear_retry_after_success, protected_pause
 
 
 OUTCOME_LINES = {
@@ -23,22 +24,51 @@ def _new_blue_round(number, accounts):
 
 
 def _retired_accounts(state):
-    return set(state.get('blue_bonds', {})).union(state.get('brown_bonds', {}))
+    return set(state.get('blue_bonds', {})).union(state.get('brown_bonds', {}), state.get('manual_blue_bonds', {}))
 
 
-def begin_blue_round(state, accounts):
-    """Start the Blue rotation once and retain its configured account roster."""
+def _retire_manual_blue(state, account):
+    """Archive an owner's completed attempt separately from browser-confirmed results."""
+    current = state['blue_round']
+    record = state['accounts'].setdefault(account, {})
+    archive = {'recorded_at': datetime.now().astimezone().isoformat(), 'round_id': current['id']}
+    if account in current['accounts']:
+        current['accounts'].remove(account)
+    if account in current['results']:
+        archive['prior_result'] = current['results'].pop(account)
+    if current.get('guide_events'):
+        events = current['guide_events']
+        archive['guide_events'] = [event for event in events if event['account'] == account]
+        current['guide_events'] = [event for event in events if event['account'] != account]
+    if 'blue_attempt' in record:
+        archive['prior_attempt'] = record.pop('blue_attempt')
+    if state.get('blue_review', {}).get('account') == account:
+        state.pop('blue_review')
+    if not protected_pause(record):
+        clear_retry_after_success(record)
+        record.update(status='blue_bonded', step=0)
+    state.setdefault('manual_blue_bonds', {})[account] = archive
+
+
+def begin_blue_round(state, accounts, *, manual_blue_bonds=()):
+    """Keep the saved roster intact except for explicitly confirmed manual bonds."""
     accounts = list(accounts)
     if not accounts or len(accounts) != len(set(accounts)):
         raise RuntimeError('Blue Dragon rounds require distinct configured accounts')
+    previous = set(state.get('manual_blue_bonds', {}))
+    manual = previous.union(manual_blue_bonds)
+    if manual.intersection(accounts):
+        raise RuntimeError('Manually bonded accounts cannot be active Blue accounts')
     current = state.get('blue_round')
     if current is not None:
         original = set(current['accounts']) | _retired_accounts(state)
-        if set(accounts) != original:
+        if set(accounts) != original - manual:
             raise RuntimeError('Blue Dragon rounds require their original configured accounts')
-        return False
-    state['blue_round'] = _new_blue_round(1, accounts)
-    return True
+    else:
+        state['blue_round'] = _new_blue_round(1, accounts)
+    for account in manual - previous:
+        _retire_manual_blue(state, account)
+    return current is None or manual != previous
 
 
 def blue_pending_accounts(state):
@@ -77,12 +107,15 @@ def _verified_blue_result(result):
 def _bonded_accounts(state, color):
     saved = state.get(f'{color}_bonds', {})
     current = (state.get('blue_round') or {}).get('results', {})
-    return {account for records in (saved, current) for account, result in records.items()
-            if _verified_blue_result(result) and result['outcome'] == f'{color}_bond'}
+    bonded = {account for records in (saved, current) for account, result in records.items()
+              if _verified_blue_result(result) and result['outcome'] == f'{color}_bond'}
+    if color == 'blue':
+        bonded.update(state.get('manual_blue_bonds', {}))
+    return bonded
 
 
 def blue_target(state, account):
-    """Assign Brown after two other accounts have verified Blue bonds."""
+    """Assign Brown after two other accounts have confirmed Blue bonds."""
     blue_bonds = _bonded_accounts(state, 'blue') - {account}
     return 'brown' if len(blue_bonds) >= BLUE_BOND_GOAL else 'blue'
 

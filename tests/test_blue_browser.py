@@ -574,6 +574,34 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assertNotIn('/other', requests)
         self.assertNotIn(ACCOUNT, state['blue_round']['results'])
 
+    def test_lost_post_login_page_retries_saved_blue_attempt_once_without_holding_rotation(self):
+        state = self.saved_blue_story('blue_dragon_watch_response', [
+            {'stage': 'blue_dragon_advance_response', 'label': 'Hold glare and watch'}])
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.close()
+        with self.assertRaises(BrowserError) as closed:
+            page.locator('#cooldown-label').count()
+        phase = 'checking the story start or cooldown panel'
+        with tempfile.TemporaryDirectory() as directory, patch('dragonbot.__main__.notify') as notify, \
+             patch('dragonbot.__main__.STATE', Path(directory) / 'state.json'), \
+             patch('dragonbot.__main__.time.time', return_value=1000) as clock:
+            report_play_failure(page, ROUTE, state, ACCOUNT, closed.exception, phase, False)
+            saved = json.loads((Path(directory) / 'state.json').read_text())
+            record = saved['accounts'][ACCOUNT]
+            self.assertEqual(record['reason'], f'Failure while {phase} (TargetClosedError)')
+            self.assertFalse(record['login_diagnostic']['available'])
+            self.assertEqual(record['retry_at'], 1300)
+            self.assertEqual(record['blue_attempt']['stage'], 'blue_dragon_watch_response')
+            self.assertNotIn('blue_review', saved)
+            self.assertEqual(saved['blue_round']['results'], {})
+            notify.assert_not_called()
+            clock.return_value = 1300
+            report_play_failure(page, ROUTE, saved, ACCOUNT, closed.exception, phase, False)
+            self.assertEqual(saved['blue_review']['retry_without_reply_at'], 4900)
+            notify.assert_called_once()
+
     def test_closed_orange_page_gets_one_normal_retry_before_email_review(self):
         state = self.saved_blue_story('orange_result', [
             {'stage': 'orange_dragon_approach', 'label': 'Run. This was a mistake'}])
