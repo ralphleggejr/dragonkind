@@ -384,7 +384,21 @@ class BlueBrowserFlow(unittest.TestCase):
         self.assert_saved_blue_review_resumes('blue_dragon_advance_response', labels, 'Hold glare and watch',
                                               BLUE_CHOICES[4:])
 
-    def assert_saved_blue_review_resumes(self, stage, labels, expected, remaining_steps):
+    def test_saved_spine_review_resumes_and_follows_longer_blue_choices(self):
+        labels = ['DO NOTHING. IT’S WORKED SO FAR', 'SPEAK FIRST, CLAIMING THE DRAGON AS YOURS',
+                  'STRAIGHTEN YOUR SPINE AND WAIT FOR IT TO SPEAK']
+        remaining = [
+            ('Launch yourself to your right out of the way',
+             ['Hold your ground', 'Launch yourself to your right out of the way']),
+            ('I want to bring down an empire', ['You already know the answer', 'I want to bring down an empire',
+                                               'I want revenge', 'To defend the helpless']),
+            ('Slowly move forward toward the dragon',
+             ['Slowly move forward toward the dragon', 'Seize the chance to mount it', 'Stay still']),
+        ]
+        self.assert_saved_blue_review_resumes('blue_dragon_watch_response', labels, 'Straighten your spine',
+                                              remaining, chosen_index=2)
+
+    def assert_saved_blue_review_resumes(self, stage, labels, expected, remaining_steps, *, chosen_index=0):
         state = self.saved_blue_story(stage)
         record = state['accounts'][ACCOUNT]
         record.update(status='retry_wait', retry_attempts=15, next_run=900, retry_at=15400)
@@ -401,7 +415,7 @@ class BlueBrowserFlow(unittest.TestCase):
             poll_route_review(state, review, 1000)
         self.assertEqual(review.get('answer'), 'retry')
         self.assertEqual(record['retry_at'], 1000)
-        steps = [(labels[0], list(reversed(labels))), *remaining_steps]
+        steps = [(labels[chosen_index], list(reversed(labels))), *remaining_steps]
         state, selected, _, error = self.exercise(steps, BLUE_SUCCESS, state=state)
         self.assertIsNone(error)
         self.assertEqual(selected, [choice for choice, _ in steps])

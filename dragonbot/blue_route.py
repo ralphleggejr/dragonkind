@@ -181,9 +181,24 @@ _PARAPHRASES = {label: re.compile(pattern) for label, pattern in {
         r'(?: (?:as|while) (?:it|dragon|blue(?: dragon)?) crushes cadet(?: to death)?)?'),
     'Help the cadet': r'(?:show|prove|demonstrate) honou?r by helping cadet',
     'Lower your eyes': r"(?:lower (?:eyes|gaze)|look down|avert gaze) for cadet's dignity",
-    'Straighten your spine': r'(?:stand up straight|stand tall|straighten (?:up|back|posture))',
-    'Launch yourself right': r'(?:leap|jump|spring|dive|throw yourself) (?:to )?(?:right|right side)',
-    'Move slowly forward': r'(?:take (?:careful|slow|cautious) step forward|(?:step|walk|move) forward (?:cautiously|slowly|carefully))',
+    'Straighten your spine': (
+        r'(?:stand up straight|stand tall|straighten (?:spine|up|back|posture))'
+        r'(?: and wait for (?:it|dragon|blue(?: dragon)?) to speak(?: first)?)?'),
+    'Speak first': r'speak first (?:claiming|and claim) dragon(?: as yours)?',
+    'Hold steady': r'(?:hold|stand) (?:ground|firm|steady)',
+    'Launch yourself right': (
+        r'(?:leap|jump|spring|dive|(?:throw|launch) yourself) (?:to )?right(?: side)?'
+        r'(?: out of way| to (?:dodge|avoid) (?:blow|strike|attack))?'),
+    'You already know': r'you already know (?:answer|why)',
+    'Bring down an empire': r'(?:(?:i (?:want|need|intend) )?to )?(?:bring down|overthrow|topple) empire',
+    'Defend the helpless': r'(?:(?:i want )?to )?(?:protect|defend) helpless',
+    'I want revenge': r'(?:i (?:seek|need) revenge|to (?:get|take) revenge|revenge)',
+    'Hold still': r'(?:stay|remain) (?:still|motionless)',
+    'Seize chance to mount': r'(?:take|seize) (?:this )?(?:chance|opportunity) to mount(?: it| dragon)?',
+    'Move slowly forward': (
+        r'(?:take (?:careful|slow|cautious) step forward|(?:step|walk|move) forward (?:cautiously|slowly|carefully)'
+        r'|(?:step|walk|move) slowly forward|slowly (?:step|walk|move) forward)'
+        r'(?: one step at time| toward (?:it|dragon|blue(?: dragon)?))?'),
     'Run after the Brown': r'(?:chase|pursue|follow) (?:brown(?: dragon)?|it)',
     # The Blue confirmation spells out both alternatives as refusals. The Brown
     # answer also mentions Blue, so matching a color alone would switch routes.
@@ -210,8 +225,11 @@ _OPPOSITES = {
     'Hold glare and advance': re.compile(rf'\b(?:{_BREAK_GAZE}|halt|watch|observe)\b'),
     'Hold glare and watch': re.compile(
         rf'\b(?:{_BREAK_GAZE}|advance|move forward|step closer|help(?:ing)?|intervene|rescue)\b'),
-    'Move slowly forward': re.compile(r'\b(?:quickly|fast|rush|charge|backward|backwards)\b'),
-    'Launch yourself right': re.compile(r'\bleft\b'),
+    'Straighten your spine': re.compile(
+        r'^speak\b|\b(?:(?:and|then|you) speak|speak before|claim(?:ing)? (?:the )?dragon|slouch|bow|do nothing)\b'),
+    'Launch yourself right': re.compile(r'\b(?:left|hold steady|hold your ground)\b'),
+    'Bring down an empire': re.compile(r'\b(?:revenge|defend|protect|save|already know)\b'),
+    'Move slowly forward': re.compile(r'\b(?:quickly|fast|rush|charge|backwards?|hold still|mount)\b'),
     'Is not your dragon, leave': re.compile(r"\b(?:(?:start|begin) bonding|(?:keep|continue) approaching|"
                                           r"(?:don't|do not|never) (?:leave|retreat|back away))\b"),
     'Your heart is sure.': re.compile(r'\b(?:second thought|doubt|unsure|uncertain|turn back|leave)\b'),

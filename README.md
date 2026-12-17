@@ -75,7 +75,9 @@ The checked-in configuration runs for `10249southlawncir@gmail.com`, `ralphlegge
 
 The runner follows the forest-center route, continues into the valley, and declines the Red to reach the Meadow. In a Blue attempt with a Brown first sighting, it lowers its eyes and holds still, investigates the scream, helps the squadmate, pauses to assess, engages the smaller cadet, ends the lives of the bullies, and walks farther into the forest. At the Meadow it takes Blue if available and watches a recognized Brown-and-Orange menu for up to 60 seconds. If Blue stays absent, it chooses **Approach the Orange Dragon → Absolutely. I have a feeling this is my dragon → Run. This was a mistake.** It continues through the observed incineration scene and verifies the terminal result and site cooldown.
 
-After confirming Blue, the runner chooses **Hold the Blue’s glare and advance**, then **Do nothing** at the cadet encounter. On the next screen it chooses **Hold the dragon’s glare and watch**, including the longer wording about the cadet. If an unanswered review matches the full menu for this attempt, the runner automatically rechecks the live menu once and selects by wording even if the order changes. Site cooldowns still apply.
+After confirming Blue, the runner chooses **Hold the Blue’s glare and advance**, then **Do nothing** at the cadet encounter. Next it chooses **Hold the dragon’s glare and watch**. When “Do nothing” appears again, the runner chooses **Straighten your spine and wait for it to speak**. The remaining guide choices are **Launch yourself right → Bring down an empire → Move slowly forward**.
+
+If an unanswered review matches the full menu for this attempt, the runner automatically rechecks the live menu once and selects by wording even if the order changes. Site cooldowns still apply.
 
 While targeting Brown, it chooses Brown from the recognized Meadow menu and follows **Run after the Brown → Your heart is sure → Mount the Brown’s tail → Throw your weight → You’ll charm it**. A saved run at Blue's initial confirmation can use the documented **Change to Brown** choice. A run already beyond that confirmation stays on its saved branch.
 

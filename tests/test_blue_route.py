@@ -153,6 +153,48 @@ class BlueRouteTests(unittest.TestCase):
                 self.assertEqual(blue_review_candidates(stage, menu), [])
                 self.assertEqual(blue_guide_fallback(stage, menu, lambda *_: (0, 1, 2)), (None, 'openai'))
 
+    def test_blue_spine_menu_waits_for_the_dragon_and_does_not_repeat_do_nothing(self):
+        stage = 'blue_dragon_watch_response'
+        wait = 'Straighten your spine and wait for it to speak'
+        speak = 'Speak first, claiming the dragon as yours'
+        nothing = "Do nothing. It's worked so far"
+        labels = [speak, wait, nothing]
+        expected = BlueChoice(wait, 'blue_dragon_spine_response', 1)
+        self.assertEqual(choose_blue(stage, labels), expected)
+        self.assertEqual(blue_review_candidates(stage, labels), [expected])
+        self.assertTrue(recognized_blue_menu(stage, labels))
+        self.assertFalse(recognized_blue_menu(stage, labels, target='brown'))
+        self.assertFalse(recognized_blue_menu('blue_dragon_cadet', labels))
+        self.assertEqual(blue_candidates('blue_dragon_cadet', labels), [])
+        for menu in ([wait, nothing], [wait, 'Straighten your spine', nothing], [wait, speak, 'Follow the shadow']):
+            self.assertFalse(recognized_blue_menu(stage, menu))
+        for conflict in ('Straighten your spine and speak first', 'Do not straighten your spine',
+                         'Claim the dragon as yours', 'Stand tall and speak before it does'):
+            with self.subTest(conflict=conflict):
+                menu = [conflict, speak, nothing]
+                self.assertFalse(recognized_blue_menu(stage, menu))
+                self.assertEqual(blue_review_candidates(stage, menu), [])
+                self.assertEqual(blue_guide_fallback(stage, menu, lambda *_: (0, 1, 2)), (None, 'openai'))
+
+    def test_final_blue_choices_require_the_correct_action_and_direction(self):
+        cases = (
+            ('blue_dragon_watch_response', 'Stand tall and wait for the dragon to speak first',
+             ['Speak first and claim the dragon', 'Do nothing'], 'blue_dragon_spine_response', 'Stand tall and speak first'),
+            ('blue_dragon_spine_response', 'Throw yourself to the right to dodge the blow',
+             ['Hold steady'], 'blue_dragon_purpose', 'Launch yourself to the left'),
+            ('blue_dragon_purpose', 'To bring down an empire',
+             ['I want revenge', 'Defend the helpless', 'You already know'], 'blue_dragon_mount', 'To protect the empire'),
+            ('blue_dragon_mount', 'Move forward slowly, one step at a time',
+             ['Hold still', 'Seize chance to mount'], 'blue_result', 'Move forward quickly'),
+        )
+        for stage, action, others, next_stage, wrong in cases:
+            with self.subTest(stage=stage):
+                labels = [action, *others]
+                self.assertEqual(blue_guide_fallback(stage, labels), (BlueChoice(action, next_stage, 0), 'guide'))
+                self.assertTrue(recognized_blue_menu(stage, labels))
+                self.assertFalse(recognized_blue_menu(stage, [wrong, *others]))
+                self.assertFalse(recognized_blue_menu(stage, [action, *others[:-1], 'Unfamiliar choice']))
+
     def test_brown_target_can_take_the_documented_crossover_at_blue_confirmation(self):
         stage = 'blue_dragon_bonding'
         labels = ['Change to Orange', 'Change to Brown', 'Absolutely, Blue Dragon']

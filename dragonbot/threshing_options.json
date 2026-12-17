@@ -1783,16 +1783,26 @@
         {
           "label": "Straighten your spine",
           "next": "blue_dragon_spine_response",
+          "aliases": [
+            "Straighten your spine and wait for it to speak"
+          ],
           "notes": "PDF annotation: 82%."
         },
         {
           "label": "Speak first",
           "outcome": "Incinerated",
+          "aliases": [
+            "Speak first, claiming the dragon as yours"
+          ],
           "notes": "PDF annotation: 20%."
         },
         {
           "label": "Do nothing",
           "outcome": "Incinerated",
+          "aliases": [
+            "Do nothing. It’s worked so far",
+            "Do nothing. It has worked so far"
+          ],
           "notes": "PDF annotation: ?%."
         }
       ]
