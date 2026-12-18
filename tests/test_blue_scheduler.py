@@ -228,13 +228,13 @@ class BlueSchedulerTests(unittest.TestCase):
                 poll_route_review(saved, saved['blue_review'], 1000)
                 self.assertNotIn('answer', saved['blue_review'])
 
-    def test_default_configuration_runs_only_the_requested_blue_accounts(self):
+    def test_default_configuration_leaves_one_account_for_brown(self):
         settings = dict.fromkeys(REQUIRED, 'test')
         with patch.dict(os.environ, settings, clear=True):
             blue = configuration()
             self.assertTrue(blue['blue_mode'])
-            self.assertEqual(blue['accounts'], BLUE_ACCOUNTS[1:])
-            self.assertEqual(blue['manual_blue_bonds'], BLUE_ACCOUNTS[:1])
+            self.assertEqual(blue['accounts'], BLUE_ACCOUNTS[2:])
+            self.assertEqual(blue['manual_blue_bonds'], BLUE_ACCOUNTS[:2])
             self.assertEqual(len(blue['shadow_release_accounts']), 9)
             with patch.dict(os.environ, {'DRAGONKIND_MODE': 'checklist'}):
                 checklist = configuration()
@@ -244,6 +244,7 @@ class BlueSchedulerTests(unittest.TestCase):
 
     def test_upgrade_retires_manual_blue_before_rechecking_closed_login(self):
         retired, ready, waiting = BLUE_ACCOUNTS
+        route = {'blue_mode': True, 'accounts': [ready, waiting], 'manual_blue_bonds': [retired]}
         reason = 'Failure while checking the story start or cooldown panel (TargetClosedError)'
         state = {'accounts': {ready: {'status': 'cooldown', 'next_run': 900},
                               waiting: {'status': 'cooldown', 'next_run': 2000}}, 'global_pause': False}
@@ -265,7 +266,7 @@ class BlueSchedulerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'
             path.write_text(json.dumps(state))
-            with patch.dict(os.environ, dict.fromkeys(REQUIRED, 'test'), clear=True), \
+            with patch('dragonbot.__main__.configuration', return_value=route), \
                  patch('dragonbot.__main__.STATE', path), \
                  patch('dragonbot.__main__.time.time', return_value=1000), \
                  patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
@@ -289,6 +290,54 @@ class BlueSchedulerTests(unittest.TestCase):
         self.assertNotIn('blue_attempt', saved['accounts'][retired])
         self.assertNotIn('retry_at', saved['accounts'][retired])
         self.assertEqual(saved['manual_blue_bonds'][retired]['prior_attempt'], attempt)
+
+    def test_second_manual_blue_releases_review_and_runs_only_brown_after_cooldown(self):
+        first, second, last = BLUE_ACCOUNTS
+        state = {'accounts': {last: {'status': 'cooldown', 'next_run': 1500}}, 'global_pause': False}
+        begin_blue_round(state, [second, last], manual_blue_bonds=[first])
+        attempt = {'id': 'saved', 'round_id': state['blue_round']['id'], 'stage': 'blue_dragon_spine_response'}
+        reason = 'Failure while loading the page (TimeoutError)'
+        state['accounts'][second] = {'status': 'retry_wait', 'reason': reason, 'retry_at': 900,
+                                     'retry_attempts': 4, 'blue_attempt': attempt}
+        state['blue_review'] = new_review(state, second, reason, '', None, 4600, blue_mode=True)
+        state['blue_review']['notice_count'] = 1
+
+        def bond(_engine, _route, saved, account, headless):
+            evidence = {'bond_text': 'You bonded with a Brown dragon.', 'confirmed_at': '2026-12-18T10:00:00-07:00'}
+            self.assertTrue(record_blue_result(saved, account, 'brown_bond', 'brown', evidence))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.json'
+            path.write_text(json.dumps(state))
+            with patch.dict(os.environ, dict.fromkeys(REQUIRED, 'test'), clear=True), \
+                 patch('dragonbot.__main__.STATE', path), \
+                 patch('dragonbot.__main__.time.time', return_value=1000) as clock, \
+                 patch('dragonbot.__main__.time.sleep', side_effect=StopIteration), \
+                 patch('playwright.sync_api.sync_playwright'), \
+                 patch('dragonbot.__main__.run_account', side_effect=bond) as play, \
+                 patch('dragonbot.__main__.read_review_reply', return_value=None) as read_reply, \
+                 patch('dragonbot.__main__.notify') as notify:
+                with self.assertRaises(StopIteration):
+                    run_scheduler()
+                play.assert_not_called()
+                saved = load_state(path)
+                self.assertNotIn('blue_review', saved)
+                self.assertNotIn('retry_at', saved['accounts'][second])
+                self.assertEqual(saved['manual_blue_bonds'][first], state['manual_blue_bonds'][first])
+                self.assertEqual(saved['manual_blue_bonds'][second]['prior_attempt'], attempt)
+                self.assertEqual(saved['blue_round']['accounts'], [last])
+                self.assertEqual(saved['accounts'][last], state['accounts'][last])
+                self.assertEqual(blue_target(saved, last), 'brown')
+
+                clock.return_value = 1500
+                run_scheduler()
+                run_scheduler()  # Restart after the final report.
+                read_reply.assert_not_called()
+                play.assert_called_once()
+                self.assertEqual(play.call_args.args[3], last)
+                notify.assert_called_once()
+                self.assertIn('Goal progress — Blue 2/2, Brown 1/1.', notify.call_args.args[1])
+            self.assertEqual(load_state(path)['blue_round']['accounts'], [])
 
     def test_scheduler_reports_an_unsuccessful_round_for_exactly_the_three_accounts(self):
         checklist_accounts = json.loads(Path('route.json').read_text())['accounts']

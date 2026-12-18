@@ -71,17 +71,17 @@ bash scripts/service-mac.sh restart
 
 ### Blue Dragon mode
 
-The active Blue rotation includes `ralphlegge.code@gmail.com` and `leggefamilyco@gmail.com`. The owner confirmed one Blue bond manually. Both active accounts pursue the second Blue bond. Once either succeeds, that account retires and the remaining account targets Brown, even within the same round.
+The default configuration runs only `leggefamilyco@gmail.com` for Brown. The owner confirmed both Blue bonds manually. The `blue` mode manages both colors and stops scheduling attempts once the remaining account bonds with Brown.
 
-On startup the runner reads `manual_blue_bonds` from `route.json`. It archives the completed account’s saved attempt, clears its pending Blue review and retry, and counts the bond once toward the two-Blue goal. The other accounts keep their cooldowns and round progress. Manual confirmations are stored separately from site evidence. The nine-account checklist remains available in checklist mode.
+On startup the runner reads `manual_blue_bonds` from `route.json`. For each newly retired account, it archives the saved attempt, clears the pending Blue review and retry, and counts the bond once. The remaining account keeps its cooldown and round progress. Manual confirmations are stored separately from site evidence. The nine-account checklist remains available in checklist mode.
+
+While targeting Brown, the runner chooses Brown from the recognized Meadow menu even when Blue appears. It follows **Run after the Brown → Your heart is sure → Mount the Brown’s tail → Throw your weight → You’ll charm it**. A saved run at Blue's initial confirmation can use the documented **Change to Brown** choice. A run already beyond that confirmation stays on its saved branch.
 
 The runner follows the forest-center route, continues into the valley, and declines the Red to reach the Meadow. In a Blue attempt with a Brown first sighting, it lowers its eyes and holds still, investigates the scream, helps the squadmate, pauses to assess, engages the smaller cadet, ends the lives of the bullies, and walks farther into the forest. At the Meadow it takes Blue if available and watches a recognized Brown-and-Orange menu for up to 60 seconds. If Blue stays absent, it chooses **Approach the Orange Dragon → Absolutely. I have a feeling this is my dragon → Run. This was a mistake.** It continues through the observed incineration scene and verifies the terminal result and site cooldown.
 
 After confirming Blue, the runner chooses **Hold the Blue’s glare and advance**, then **Do nothing** at the cadet encounter. Next it chooses **Hold the dragon’s glare and watch**. When “Do nothing” appears again, the runner chooses **Straighten your spine and wait for it to speak**. The remaining guide choices are **Launch yourself right → Bring down an empire → Move slowly forward**.
 
 If an unanswered review matches the full menu for this attempt, the runner automatically rechecks the live menu once and selects by wording even if the order changes. Site cooldowns still apply.
-
-While targeting Brown, it chooses Brown from the recognized Meadow menu and follows **Run after the Brown → Your heart is sure → Mount the Brown’s tail → Throw your weight → You’ll charm it**. A saved run at Blue's initial confirmation can use the documented **Change to Brown** choice. A run already beyond that confirmation stays on its saved branch.
 
 Bonding outcomes are saved separately from the 20-row checklist. The runner records a bond after the final choice on its route and a visible bond result. A death counts as a completed attempt after the site confirms its cooldown. The scheduler sends one checklist email per completed round with progress toward the two Blue and one Brown bonds, including rounds with zero bonds. Accounts with a verified bond drop out of subsequent rounds. Saved cooldowns still apply.
 
